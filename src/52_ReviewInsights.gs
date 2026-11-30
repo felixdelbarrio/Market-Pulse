@@ -866,9 +866,29 @@ function publishMarketsReviewSnapshot_(force = false) {
   ]),
     version: marketsReviewDigest_([MARKETS_REVIEW_CLASSIFIER_SCHEMA, MARKETS_REVIEW_AUDIENCE_VERSION, engine.pins]) } : null;
   const queryStarted = Date.now();
-  const allRows = queryMarketsReviews_(ss, { country: 'ALL', platform: 'ALL', includeAudience: true, audienceCatalog,
-    ...(pending ? { classificationOverride: classification, migrationIndex: engine } : {}) },
-    { ...analyticsWindow, start: earliest }, true, catalog);
+  let allRows;
+  try {
+    allRows = queryMarketsReviews_(ss, { country: 'ALL', platform: 'ALL', includeAudience: true, audienceCatalog,
+      ...(pending ? { classificationOverride: classification, migrationIndex: engine } : {}) },
+      { ...analyticsWindow, start: earliest }, true, catalog);
+  } catch (error) {
+    // El estado completado es un cursor, no una prueba de vigencia de cada fila.
+    // Si una publicación descubre huecos reales, devolverlos al worker existente.
+    // Nunca modificar el cursor del índice activo durante una migración pendiente.
+    if (!pending && error.code === 'REVIEW_INDEX_PENDING' && Number.isInteger(error.firstMissingRow) &&
+        typeof invalidateMarketsReviewIndexFrom_ === 'function') {
+      const lock = LockService.getUserLock();
+      if (lock.tryLock(1000)) {
+        try {
+          if ((properties.getProperty('MARKETS_REVIEW_SOURCE_GENERATION') || '') === (current.MARKETS_REVIEW_SOURCE_GENERATION || '') &&
+              JSON.stringify(marketsFunctionalEngine_(properties)) === JSON.stringify(activeEngine)) {
+            invalidateMarketsReviewIndexFrom_(properties, error.firstMissingRow);
+          }
+        } finally { lock.releaseLock(); }
+      }
+    }
+    throw error;
+  }
   const queryMs = Date.now() - queryStarted;
   const sourceStillCurrent = () => {
     const latest = properties.getProperties(), revision = marketsAudienceCatalog_(ss, true).revision;
@@ -1040,7 +1060,9 @@ function getMarketsReviewPage(filters, snapshotOnly = false) {
   const page = readMarketsReviewCache_(ss, 'page', filters, window, catalog => {
     // Text search matches original review text. Only the visible page needs block labels.
     const deferBlocks = !filters.topic && !filters.audience;
-    const query = { ...filters, country: 'ALL', deferBlocks, interactive: true, timing };
+    // Los filtros de evidencia no deben depender de clasificaciones de otros países.
+    const country = filters.audience || filters.topic || filters.search ? filters.country : 'ALL';
+    const query = { ...filters, country, deferBlocks, interactive: true, timing };
     const paging = { ...filters, topics: marketsReviewTopics_(ss) };
     const page = queryMarketsReviews_(ss, query, window, false, catalog, paging);
     if (deferBlocks && page.rows.length) {
@@ -1055,6 +1077,7 @@ function getMarketsReviewPage(filters, snapshotOnly = false) {
       timing.classificationMs = (timing.classificationMs || 0) + Date.now() - started;
       timing.classified = (timing.classified || 0) + page.rows.length;
     }
+    if (country !== 'ALL') page.counts[filters.country] = page.total;
     return page;
   }, timing, snapshotOnly === true, true, true);
   if (!page) return null;
@@ -1225,7 +1248,8 @@ function getMarketsReviewAnalytics(filters, snapshotOnly = false) {
     const key = marketsReviewAnalyticsSourceKey_(ss, query, range, versions);
     const { rows, topics } = readMarketsWebCache_(key, () => {
       timing.source = 'sheet';
-      const rows = queryMarketsReviews_(ss, { ...query, interactive: true, timing }, range, true, catalog);
+      const rows = queryMarketsReviews_(ss, { ...query, interactive: true,
+        monthlyLive: Boolean(filters.analysisMonth && !filters.year && filters.country !== 'ALL' && !filters.strictFreshness), timing }, range, true, catalog);
       return { rows: filters.analysisMonth ? rows : compactMarketsReviewAnalyticsRows_(rows, range.end), topics: marketsReviewTopics_(ss) };
     }, 12);
     timing.source = timing.source || 'cache';
@@ -1339,6 +1363,7 @@ function marketsReviewCacheKey_(ss, operation, filters, window, versions) {
   const parts = ['review', MARKETS_REVIEW_SNAPSHOT_SCHEMA, MARKETS_REVIEW_AUDIENCE_VERSION, operation,
     ss.getId(), window.start, window.end, versions, scope];
   if (hasAttribution) parts.push('nps-attribution-v1');
+  if (operation === 'page') parts.push('scoped-evidence-v1');
   return 'market-review:' + marketsReviewDigest_(parts);
 }
 
@@ -1792,7 +1817,7 @@ function readMarketsReviewCache_(ss, operation, filters, window, builder, timing
   // only the immutable country/year partitions needed by the selected view.
   const derived = trySources(currentSourceTried ? [sourcePointers[1]] : sourcePointers);
   if (derived !== undefined) { log(); return derived; }
-  const pending = (shared = false) => {
+  const pending = (shared = false, reason = 'publication') => {
     if (snapshotOnly) return null;
     if (!allowPending || filters.strictFreshness) throw marketsReviewPendingError_('La vista de reseñas se está publicando. Reintenta en unos minutos.');
     timing.source = 'pending'; timing.freshness = 'pending';
@@ -1802,7 +1827,7 @@ function readMarketsReviewCache_(ss, operation, filters, window, builder, timing
     const next = future.length ? Math.min(...future) : 0;
     const retryAfterMs = shared ? 5000 : Math.max(30000, Math.min(300000, next - Date.now()));
     log();
-    return { reviewPending: true, retryAfterMs, reviewNpsEnabled, pendingReason: shared ? 'shared-build' : 'publication', timing: { ...timing } };
+    return { reviewPending: true, retryAfterMs, reviewNpsEnabled, pendingReason: shared ? 'shared-build' : reason, timing: { ...timing } };
   };
   // A cold derived calculation is already running (possibly for another user).
   // We tried all compatible fallbacks first: never start a second sheet scan.
@@ -1811,7 +1836,12 @@ function readMarketsReviewCache_(ss, operation, filters, window, builder, timing
   let source = 'cache', value;
   try { value = readMarketsWebCache_(key, () => {
     source = 'sheet';
-    if (!snapshotOnly && ['analytics', 'nps', 'ranking'].includes(operation) &&
+    // Una consulta mensual de una sola geografía puede usar el índice vigente
+    // aunque la publicación global esté incompleta. Mantener la protección de
+    // las consultas globales, anuales, NPS/ranking y de frescura estricta.
+    const monthlyLive = operation === 'analytics' && filters.analysisMonth && !filters.year &&
+      filters.country !== 'ALL' && !filters.strictFreshness;
+    if (!snapshotOnly && !monthlyLive && ['analytics', 'nps', 'ranking'].includes(operation) &&
         (ss.getSheetByName('MARKET_REVIEWS')?.getLastRow() || 0) > 251) {
       timing.refreshQueued = Boolean(snapshotScope && tryQueueMarketsReviewRefresh_(() => queueMarketsReviewSnapshotRefresh_(filters, window, operation, repair, reviewNpsEnabled)));
       log();
@@ -1831,7 +1861,14 @@ function readMarketsReviewCache_(ss, operation, filters, window, builder, timing
     return built;
   }, maxParts, timing, !snapshotOnly); }
   catch (error) {
+    if (error.code === 'REVIEW_INDEX_PENDING' && !snapshotOnly && !filters.strictFreshness) {
+      timing.refreshQueued = tryQueueMarketsReviewRefresh_(() => queueMarketsReviewSnapshotRefresh_(filters, window, operation, false, reviewNpsEnabled));
+      return pending(false, 'classification');
+    }
     if (error.code !== 'REVIEW_SNAPSHOT_PENDING') throw error;
+    if (!snapshotOnly && timing.refreshQueued === undefined) {
+      timing.refreshQueued = tryQueueMarketsReviewRefresh_(() => queueMarketsReviewSnapshotRefresh_(filters, window, operation, repair, reviewNpsEnabled));
+    }
     return pending();
   }
   if (value === undefined && timing.sharedBuildPending && !snapshotOnly) return pending(true);

@@ -269,6 +269,8 @@
       "Ejemplos de reseñas, de las variaciones identificadas, de {month}":["Review examples of the changes identified in {month}","{month} döneminde belirlenen değişimlere ilişkin yorum örnekleri"],
       "No hay reseñas promotoras o detractoras en el periodo.":["There are no promoter or detractor reviews in this period.","Bu dönemde destekçi veya eleştirmen yorumu yok."],
       "La actualización sigue en curso. No necesitas volver a solicitarla.":["The update is still running. You do not need to request it again.","Güncelleme sürüyor. Yeniden istemeniz gerekmiyor."],
+      "Reseñas pendientes de actualización":["Reviews pending update","Yorumlar güncelleme bekliyor"],
+      "La clasificación de reseñas se está actualizando. Vuelve a consultar en unos minutos.":["Review classification is being updated. Try again in a few minutes.","Yorum sınıflandırması güncelleniyor. Birkaç dakika sonra tekrar deneyin."],
       "en el acumulado del año hasta la fecha":["year to date","yılbaşından bugüne"],
       "en {year}":["in {year}","{year} yılında"],
       "Evolución del rating {period}":["Rating trend {period}","Puan seyri, {period}"],
@@ -686,7 +688,7 @@
 
     const reviewRequests=new Map(), reviewResponses=new Map();
     const reviewPendingScopes=new Map();
-    const reviewPendingError=(retryAfterMs,pendingReason,reviewContract)=>Object.assign(new Error("Reseñas pendientes de actualización"),{reviewPending:true,retryAfterMs,pendingReason,reviewContract});
+    const reviewPendingError=(retryAfterMs,pendingReason,reviewContract)=>Object.assign(new Error(pendingReason==="classification"?"La clasificación de reseñas se está actualizando. Vuelve a consultar en unos minutos.":"Reseñas pendientes de actualización"),{reviewPending:true,retryAfterMs,pendingReason,reviewContract});
     const isReviewPublicationPending=error=>Boolean(error?.reviewPending||/se está publicando|requiere una vista publicada|clasificación de reseñas se está actualizando|reseñas cambiaron durante la consulta|configuración del NPS cambió/i.test(String(error?.message||error)));
     const isTransientReadError=error=>error?.rpcOutcome==="TIMEOUT"||/temporarily unavailable|service unavailable|network error|failed to fetch|service invoked too many times in a short time/i.test(String(error?.message||error));
     // The mode and epoch belong to the same lifecycle as the review cache.
@@ -1317,7 +1319,7 @@
       const sameView=renderedReviewKey===key, cached=hasReviewResponse("review:page",request);
       if(sameView&&hasFreshReviewResponse("review:page",request)){trackReady("reviews","Mostrar comentarios",started);return}
       const token=++reviewsRequest, results=$("review-results"), pagination=$("review-pagination");
-      const countKey=JSON.stringify(Object.fromEntries(Object.entries(scope).filter(([field])=>field!=="country")));
+      const countKey=JSON.stringify(Object.fromEntries(Object.entries(scope).filter(([field])=>field!=="country"||reviewUsesScopedCounts(scope))));
       reviewPage=page;
       pendingReviewKey=key;
       if(!sameView){
@@ -1360,19 +1362,20 @@
       }
       finally{if(token===reviewsRequest){pendingReviewKey="";results.setAttribute("aria-busy","false")}}
     }
+    const reviewUsesScopedCounts=scope=>Boolean((scope.audience&&scope.audience!=="ALL")||scope.topic||scope.search);
     function renderReviewMarkets(data,scope){
       const android = state.snapshot.filter(row=>row.platform==="Android"&&(!scope.app||D.appName(row)===scope.app));
       const shared = scope.platform!=="iOS" && android.some(row=>row.countryCode===scope.country&&row.volumeScope==="SHARED_LISTING");
       const markets=reviewCountries().filter(code=>code!=="UNKNOWN"||scope.country==="UNKNOWN"||shared);
       renderGeographyTabs($("review-markets"),markets,scope.country,
-        code=>{if(code!==scope.country)updateReviewScope({...scope,country:code,audience:""})},data.counts);
+        code=>{if(code!==scope.country)updateReviewScope({...scope,country:code,audience:""})},data.counts,reviewUsesScopedCounts(scope));
     }
-    function renderGeographyTabs(target,codes,country,onSelect,counts){
+    function renderGeographyTabs(target,codes,country,onSelect,counts,partialCounts=false){
       const focusedMarket=document.activeElement?.dataset.market;
       const previousScroll=target.scrollLeft;
       target.innerHTML=codes.map(code=>{
         const label=code==="ALL"?translate("Todas"):countryLabel(code);
-        return `<button type="button" class="geography-tab" data-market="${U.esc(code)}" aria-pressed="${country===code}">${code==="UNKNOWN"?platformIcon("Android"):geographyFlag(code)}${U.esc(label)}${counts?`<span class="geography-count">${integer(counts[code]||0)}</span>`:""}</button>`;
+        return `<button type="button" class="geography-tab" data-market="${U.esc(code)}" aria-pressed="${country===code}">${code==="UNKNOWN"?platformIcon("Android"):geographyFlag(code)}${U.esc(label)}${counts&&(!partialCounts||Object.hasOwn(counts,code))?`<span class="geography-count">${integer(counts[code]||0)}</span>`:""}</button>`;
       }).join("");
       target.onclick=event=>{
         const code=event.target.closest("[data-market]")?.dataset.market;
@@ -1930,16 +1933,18 @@
       const pending=isReviewPublicationPending(error),transient=isTransientReadError(error);
       if(context&&!context.current())return;
       pruneReviewRetries(target);
-      if(!context||!(pending||transient)){
+      const stop=()=>{
         cancelReviewRetry(target);
         const button=document.createElement("button");button.type="button";button.className="alert-button secondary";button.textContent=translate("Reintentar");button.onclick=retry;
-        target.replaceChildren(message,button);return;
-      }
+        target.replaceChildren(translate(message),button);
+      };
+      if(!context||!(pending||transient)){stop();return}
       const previous=reviewRetryBudgets.get(target);
       const same=previous?.key===context.key;
       if(previous?.timer!=null)window.clearTimeout(previous.timer);
       const status=document.createElement("div");status.setAttribute("role","status");status.setAttribute("aria-live","polite");status.setAttribute("aria-busy","true");
       const attempts=same?previous.attempts:0, started=same?previous.started:Date.now();
+      if(attempts>=3||Date.now()-started>=300000){stop();return}
       status.innerHTML=U.loading(translate(context.loading||"Cargando datos"),Date.now()-started>=120000?translate("La actualización sigue en curso. No necesitas volver a solicitarla."):"");
       target.replaceChildren(status);
       const entry={key:context.key,current:context.current,status,attempts,started,timer:null,running:false};
@@ -1948,6 +1953,7 @@
         if(reviewRetryBudgets.get(target)!==entry)return;
         entry.timer=null;
         if(!entry.current()||!target.isConnected||!target.contains(status)){cancelReviewRetry(target);return}
+        if(Date.now()-started>=300000){stop();return}
         // Pausing does not consume attempts or create a backlog. The next visible check resumes the same scope.
         if(document.visibilityState!=="visible"||activeRpc>=2){entry.timer=window.setTimeout(run,15000);return}
         entry.attempts++;entry.running=true;
@@ -1963,7 +1969,7 @@
       };
       const backoff=Math.min(120000,(error?.pendingReason==="shared-build"?5000:error?.rpcOutcome==="TIMEOUT"?60000:30000)*2**Math.min(attempts,5));
       const hint=Math.max(0,Math.min(300000,Number(error?.retryAfterMs)||0));
-      const delay=Math.max(backoff,hint)+Math.floor(Math.random()*Math.min(10000,backoff/4));
+      const delay=Math.min(Math.max(0,300000-(Date.now()-started)),Math.max(backoff,hint)+Math.floor(Math.random()*Math.min(10000,backoff/4)));
       entry.timer=window.setTimeout(run,delay);
     }
     function appendReviewFreshness(target,timing){

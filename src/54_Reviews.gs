@@ -482,7 +482,10 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
   const approvedGeo = filters.inferGeography !== 'NO' && typeof readMarketsAndroidGeography_ === 'function'
     ? readMarketsAndroidGeography_(ss) : new Map();
   const filterText = Boolean(search || filters.audience || filters.topic);
-  const indexWidth = MARKETS_REVIEW_HEADERS.indexOf(filterText ? 'original' : 'rating') + 1;
+  // Primero resolver identidad, fecha, aplicación y país con columnas estrechas.
+  // Sólo las candidatas de una consulta territorial necesitan título y texto.
+  const scopedEvidence = indexOnly && filterText && filters.country !== 'ALL';
+  const indexWidth = MARKETS_REVIEW_HEADERS.indexOf(filterText && !scopedEvidence ? 'original' : 'rating') + 1;
   const stored = sheet.getRange(2, 1, lastRow - 1, indexOnly ? indexWidth : width).getValues();
   if (indexOnly && filters.sort === 'HELPFUL' && width > 15) {
     const metadata = sheet.getRange(2, 16, lastRow - 1, 1).getValues();
@@ -505,7 +508,8 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
   const derived = Boolean(classification?.version) && (filters.migrationIndex ? marketsFunctionalIndexSheet_(ss, filters.migrationIndex)
     : typeof marketsReviewIndexSheet_ === 'function' && marketsReviewIndexSheet_(ss));
   const derivedCount = derived ? Math.max(0, Math.min(stored.length, derived.getLastRow() - 1)) : 0;
-  const derivedRows = derivedCount ? derived.getRange(2, 1, derivedCount, derived.getLastColumn()).getValues() : [];
+  // Leer el índice después de reducir las candidatas por ámbito.
+  const derivedRows = new Map();
   let classified = 0, classificationMs = 0;
   const started = Date.now();
   const identities = new Map();
@@ -577,26 +581,42 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
       counts.set(key, count + 1); return count < limit;
     });
   }
-  if (filters.interactive && !paging && !filters.npsOnly && candidates.length > 250) {
+  if (filters.interactive && !paging && !filters.npsOnly && !filters.monthlyLive && candidates.length > 250) {
     throw new Error('La selección de reseñas requiere una vista publicada. Reintenta cuando termine la actualización.');
   }
-  if (indexOnly && !paging && !filters.npsOnly && candidates.length) {
-    if (!hydrateMarketsReviewPage_(sheet, width, candidates)) {
+  if (indexOnly && candidates.length && ((!paging && !filters.npsOnly) || scopedEvidence)) {
+    const evidenceWidth = paging || filters.npsOnly ? Math.min(width, 11) : width;
+    if (!hydrateMarketsReviewPage_(sheet, evidenceWidth, candidates)) {
       return queryMarketsReviews_(ss, { ...filters, fullRead: true }, window, includeTranslations, apps,
         paging && { ...paging, fullRead: true });
     }
   }
+  if (derivedCount) {
+    const indexedCandidates = candidates.filter(candidate => candidate.rowNumber <= derivedCount + 1);
+    readMarketsReviewRanges_(derived, derived.getLastColumn(), indexedCandidates, (candidate, row) => {
+      derivedRows.set(candidate.rowNumber, row);
+    });
+  }
   const compare = filters.sort === 'HELPFUL' ? compareMarketsHelpfulReviews_ : compareMarketsReviewRows_;
   const libraryIds = new Map();
+  // Cada huella se verifica una sola vez por candidata, nunca por toda la hoja.
+  const indexedEvidenceFor = candidate => {
+    if (!Object.hasOwn(candidate, 'indexedRow')) {
+      const saved = derivedRows.get(candidate.rowNumber);
+      candidate.indexedRow = saved && classification && saved[0] === candidate.row[0] &&
+        marketsAudienceMatchesFunctionalVersion_(saved[2], classification.version) && saved[7] &&
+        saved[1] === marketsReviewTextDigest_(candidate.row) ? saved : null;
+    }
+    return candidate.indexedRow;
+  };
   if (classification?.library && !filters.npsOnly) {
-    const missing = candidates.filter(candidate => {
-      const saved = derivedRows[candidate.rowNumber - 2];
-      return !saved || !saved[7] || saved[0] !== candidate.row[0] ||
-        !marketsAudienceMatchesFunctionalVersion_(saved[2], classification.version) ||
-        saved[1] !== marketsReviewTextDigest_(candidate.row);
-    });
+    const missing = candidates.filter(candidate => !indexedEvidenceFor(candidate));
     if (missing.length > (filters.interactive ? 250 : MARKETS_REVIEW_INDEX_BATCH)) {
-      throw new Error('La clasificación de reseñas se está actualizando. Vuelve a consultar en unos minutos.');
+      const firstMissingRow = missing.reduce((first, candidate) => Math.min(first, candidate.rowNumber), Infinity);
+      console.log(JSON.stringify({ operation: 'review-index-pending', country: filters.country,
+        missing: missing.length, firstMissingRow, candidates: candidates.length }));
+      throw Object.assign(new Error('La clasificación de reseñas se está actualizando. Vuelve a consultar en unos minutos.'),
+        { code: 'REVIEW_INDEX_PENDING', firstMissingRow });
     }
     if (missing.length) {
       const ids = classifyMarketsFunctionalBatch_(missing.map(({ row }) => row), classification.library.pins);
@@ -607,16 +627,14 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
     const { row } = candidate;
     const original = marketsReviewOriginalText_(row);
     if (search && !normalizeReviewEvidence_(original).includes(search)) return false;
-    const saved = derivedRows[candidate.rowNumber - 2];
-    const indexed = saved && classification && saved[0] === row[0] &&
-      marketsAudienceMatchesFunctionalVersion_(saved[2], classification.version) &&
-      saved[1] === marketsReviewTextDigest_(row) && Boolean(saved[7]);
+    const saved = indexedEvidenceFor(candidate);
+    const indexed = Boolean(saved);
     const indexedAudience = audienceRules && indexed && saved[2] === audienceVersion;
     const indexedEvidence = filters.audience && indexedAudience && safeJsonParse_(saved[8]);
     if ((!indexed && rules) || (filters.audience && !indexedEvidence)) {
       classified++;
       if (filters.interactive && classified > 250) {
-        throw new Error('La clasificación de reseñas se está actualizando. Vuelve a consultar en unos minutos.');
+        throw Object.assign(new Error('La clasificación de reseñas se está actualizando. Vuelve a consultar en unos minutos.'), { code: 'REVIEW_INDEX_PENDING', firstMissingRow: candidate.rowNumber });
       }
     }
     const needsAudience = audienceRules && (filters.audience ? !indexedEvidence : !indexedAudience);
@@ -705,7 +723,7 @@ function compareMarketsHelpfulReviews_(a, b) {
 }
 
 /** Recupera como máximo cuatro intervalos, separados por los huecos más grandes. */
-function hydrateMarketsReviewPage_(sheet, width, rows) {
+function readMarketsReviewRanges_(sheet, width, rows, visit) {
   const ordered = rows.slice().sort((a, b) => a.rowNumber - b.rowNumber);
   const splits = new Set(ordered.slice(1).map((row, index) => ({ index: index + 1, gap: row.rowNumber - ordered[index].rowNumber }))
     .filter(item => item.gap > 16).sort((a, b) => b.gap - a.gap).slice(0, 3).map(item => item.index));
@@ -716,11 +734,18 @@ function hydrateMarketsReviewPage_(sheet, width, rows) {
     const values = sheet.getRange(startRow, 1, ordered[end - 1].rowNumber - startRow + 1, width).getValues();
     for (const candidate of ordered.slice(first, end)) {
       const current = values[candidate.rowNumber - startRow];
-      // A capture can update a row while the page is being read.
-      if (!current || candidate.row.some((value, index) => String(value) !== String(current[index]))) return false;
-      candidate.row = current;
+      if (visit(candidate, current) === false) return false;
     }
     first = end;
   }
   return true;
+}
+
+/** Verifica la identidad y los valores ya leídos al completar una fila. */
+function hydrateMarketsReviewPage_(sheet, width, rows) {
+  return readMarketsReviewRanges_(sheet, width, rows, (candidate, current) => {
+    if (!current || candidate.row.slice(0, width).some((value, index) => String(value) !== String(current[index]))) return false;
+    candidate.row = current;
+    return true;
+  });
 }
