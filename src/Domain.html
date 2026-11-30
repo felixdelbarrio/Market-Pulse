@@ -138,9 +138,8 @@
       }).filter(group=>group.rows.length);
     }
     const monthlyAppMatches=(row,app)=>app==="ALL"||(app?appName(row)===app:row.isBbva);
-    function monthlyRatingMatrix(trends,snapshot,selection,endPeriod,limit=8,includePreviousMonth=false){
-      const rows=(trends||[]).filter(row=>monthlyAppMatches(row,selection.app)&&finite(row.ratingEom)&&(!endPeriod||row.month<=endPeriod)&&(selection.country==="ALL"||row.countryCode===selection.country)&&(selection.platform==="ALL"||row.platform===selection.platform));
-      const observedPeriods=[...new Set(rows.map(row=>row.month))].sort();
+    function monthlyCalendarPeriods(months,endPeriod,limit,includePreviousMonth){
+      const observedPeriods=[...new Set(months)].sort();
       const periods=[];
       if(includePreviousMonth&&/^\d{4}-\d{2}$/.test(endPeriod||"")){
         periods.push(previousCalendarMonth(endPeriod),endPeriod);
@@ -148,6 +147,11 @@
         // Calendar months, not the last N observations: a missing month stays missing.
         for(let month=endPeriod||observedPeriods.at(-1);month>=observedPeriods[0]&&periods.length<Math.max(1,limit);month=previousCalendarMonth(month))periods.unshift(month);
       }
+      return periods;
+    }
+    function monthlyRatingMatrix(trends,snapshot,selection,endPeriod,limit=8,includePreviousMonth=false){
+      const rows=(trends||[]).filter(row=>monthlyAppMatches(row,selection.app)&&finite(row.ratingEom)&&(!endPeriod||row.month<=endPeriod)&&(selection.country==="ALL"||row.countryCode===selection.country)&&(selection.platform==="ALL"||row.platform===selection.platform));
+      const periods=monthlyCalendarPeriods(rows.map(row=>row.month),endPeriod,limit,includePreviousMonth);
       const platforms=selection.platform==="ALL"?config.platforms:[selection.platform];
       const metadata=new Map((snapshot||[]).map(row=>[row.appKey,row]));
       const byCountry=new Map();
@@ -194,21 +198,39 @@
       const minimumDecimals=platform==="Android"?1:2;
       return .5*Math.pow(10,-Math.max(minimumDecimals,observedDecimals));
     }
+    function monthlyVoiceRows(trends,selection){
+      return (trends||[]).filter(row=>monthlyAppMatches(row,selection.app)&&(selection.country==="ALL"||row.countryCode===selection.country)&&(selection.platform==="ALL"||row.platform===selection.platform));
+    }
+    function indexMonthlyVoice(scoped,snapshot){
+      const metadata=new Map((snapshot||[]).map(row=>[row.appKey,row]));
+      const byApp=new Map();
+      for(const row of scoped){
+        if(!byApp.has(row.appKey))byApp.set(row.appKey,new Map());
+        const months=byApp.get(row.appKey);
+        if(!months.has(row.month))months.set(row.month,row);
+      }
+      return{metadata,byApp};
+    }
     function monthlyNewReviewImpact(trends,snapshot,selection,period){
-      const previousPeriod=previousCalendarMonth(period),metadata=new Map((snapshot||[]).map(row=>[row.appKey,row]));
-      const scoped=(trends||[]).filter(row=>monthlyAppMatches(row,selection.app)&&(selection.country==="ALL"||row.countryCode===selection.country)&&(selection.platform==="ALL"||row.platform===selection.platform));
-      const byApp=groupBy(scoped,row=>row.appKey),rawItems=[];
-      Object.values(byApp).forEach(appRows=>{
-        const current=appRows.find(row=>row.month===period),previous=appRows.find(row=>row.month===previousPeriod);
+      return monthlyNewReviewImpactForPeriod(indexMonthlyVoice(monthlyVoiceRows(trends,selection),snapshot),selection,period);
+    }
+    function monthlyNewReviewImpactForPeriod({metadata,byApp},selection,period){
+      const previousPeriod=previousCalendarMonth(period),rawItems=[];
+      byApp.forEach(appRows=>{
+        const current=appRows.get(period),previous=appRows.get(previousPeriod);
         if(!current)return;
         const meta=metadata.get(current.appKey)||current,base={appKey:current.appKey,volumeKey:meta.volumeKey||current.appKey,volumeScope:meta.volumeScope||"MARKET",countryCode:current.countryCode,country:config.countries[current.countryCode]||current.country||current.countryCode,platform:current.platform,previousRating:previous?.ratingEom,currentRating:current.ratingEom,rating:null,newReviews:null,impact:null,confidence:"NONE"};
         const sharedMarket=meta.volumeScope==="SHARED_LISTING"&&selection.country!=="ALL";
         Object.assign(base,{sharedMarket,estimatedCountryRatingVolume:null,
           volumeReason:sharedMarket?(selection.inferGeography==="NO"?"INFERENCE_DISABLED":"NO_REPRESENTATIVE_SAMPLE"):null});
-        if(!previous||![current.ratingEom,previous.ratingEom].every(value=>finite(value)&&value>=1&&value<=5)||![current.ratingCountEom,previous.ratingCountEom].every(value=>Number.isSafeInteger(value)&&value>=0)){rawItems.push({...base,available:false,reason:"MISSING_BASE"});return}
-        const newReviews=current.ratingCountEom-previous.ratingCountEom;
+        const comparableCounts=previous&&[current.ratingCountEom,previous.ratingCountEom].every(value=>Number.isSafeInteger(value)&&value>=0);
+        const newReviews=comparableCounts?current.ratingCountEom-previous.ratingCountEom:null;
+        // El volumen observado no depende de poder estimar la nota. Un descenso
+        // del contador no es un número negativo de nuevas valoraciones.
+        if(!sharedMarket&&comparableCounts&&newReviews>=0)base.newReviews=newReviews;
+        if(!previous||!comparableCounts||![current.ratingEom,previous.ratingEom].every(value=>finite(value)&&value>=1&&value<=5)){rawItems.push({...base,available:false,reason:"MISSING_BASE"});return}
         const inputSignature=[previous.ratingEom,previous.ratingCountEom,current.ratingEom,current.ratingCountEom].join("|");
-        if(!(newReviews>0)){rawItems.push({...base,inputSignature,available:false,reason:"NO_NEW_REVIEWS"});return}
+        if(!(newReviews>0)){rawItems.push({...base,inputSignature,available:false,reason:newReviews<0?"COUNT_DECREASE":"NO_NEW_REVIEWS"});return}
         const rating=(current.ratingCountEom*current.ratingEom-previous.ratingCountEom*previous.ratingEom)/newReviews;
         const currentHalfStep=ratingRoundingHalfStep(current.ratingEom,current.platform),previousHalfStep=ratingRoundingHalfStep(previous.ratingEom,previous.platform);
         const roundingUncertainty=(current.ratingCountEom*currentHalfStep+previous.ratingCountEom*previousHalfStep)/newReviews;
@@ -247,6 +269,42 @@
       const validItems=rows.filter(item=>item.available);
       return{period,previousPeriod,rows,summary:{platforms:platformSummaries,improvingSeries:validItems.filter(row=>row.impact>.005).length,pressuringSeries:validItems.filter(row=>row.impact<-.005).length,stableSeries:validItems.filter(row=>Math.abs(row.impact)<=.005).length,availableSeries:validItems.length,totalSeries:rows.length}};
     }
+    function monthlyNewReviewHistory(trends,snapshot,selection,period,limit=6,includePreviousMonth=false){
+      // Same calendar window as Pulso mensual. The index also retains the baseline
+      // immediately before the first visible month, without requesting more data.
+      const scoped=monthlyVoiceRows(trends,selection);
+      const periods=monthlyCalendarPeriods(scoped.filter(row=>finite(row.ratingEom)&&(!period||row.month<=period)).map(row=>row.month),period,limit,includePreviousMonth);
+      if(!periods.length)return{periods,blocks:[]};
+      const baseline=previousCalendarMonth(periods[0]),end=periods.at(-1);
+      // Una ficha compartida no es una señal local, ni debe entrar en el total
+      // de esta vista. La exclusión se aplica también al modelo exportado.
+      const shared=new Set((snapshot||[]).filter(row=>row.volumeScope==="SHARED_LISTING"||row.volumeMarkets>1).map(row=>row.appKey));
+      for(const row of scoped)if(row.volumeScope==="SHARED_LISTING"||row.volumeMarkets>1)shared.add(row.appKey);
+      const index=indexMonthlyVoice(scoped.filter(row=>isCriticalPlatform(row.platform)&&!shared.has(row.appKey)&&row.month>=baseline&&row.month<=end),snapshot);
+      const months=periods.map(month=>monthlyNewReviewImpactForPeriod(index,selection,month));
+      const blocks=["iOS","Android"].flatMap(platform=>{
+        const byListing=new Map();
+        months.forEach((model,monthIndex)=>{
+          for(const row of model.rows){
+            if(row.platform!==platform)continue;
+            if(!byListing.has(row.appKey))byListing.set(row.appKey,{appKey:row.appKey,cells:periods.map(()=>null)});
+            byListing.get(row.appKey).cells[monthIndex]=row;
+          }
+        });
+        // Independent listings remain useful when only their net volume is
+        // known. Hide a listing only if neither metric is available.
+        const rows=[...byListing.values()].filter(row=>row.cells.some(cell=>cell?.available||finite(cell?.newReviews))).map(row=>{
+          const last=row.cells.slice().reverse().find(Boolean);
+          return{...row,country:last.country,countryCode:last.countryCode,scopeLabel:last.scopeLabel,volumeScope:last.volumeScope,sharedMarket:last.sharedMarket};
+        });
+        if(!rows.length)return[];
+        rows.sort((a,b)=>a.country.localeCompare(b.country,"es")||a.appKey.localeCompare(b.appKey));
+        // The source index already excludes every shared listing.
+        const total=rows.length>1?months.map(model=>model.summary.platforms.find(item=>item.platform===platform)||null):null;
+        return[{platform,rows,total}];
+      });
+      return{periods,blocks};
+    }
     function monthlyVoiceScope(row){
       return row.volumeScope==="SHARED_LISTING"?"Ficha Android multipaís":"Ficha independiente";
     }
@@ -261,6 +319,6 @@
       const specific=selected.filter(value=>value!=="ALL");
       return specific.length?specific:["ALL"];
     }
-    window.MarketsDomain=Object.freeze({config,browserMarket,benchmarkWeightedRows,finite,sum,sumOrNull,mean,weightedMean,groupBy,appName,isCriticalPlatform,selectionRows,coverageRows,trendRows,uniqueStoreRows,volumeSummary,rankRows,rankReviewNpsRows,countBbvaLeaders,availablePeriods,periodModel,ratingAt,evolutionKpis,prepareSeries,latestValue,ratingComparison,monthlyRatingMatrix,previousCalendarMonth,ratingRoundingHalfStep,monthlyNewReviewImpact,monthlyVoiceScope,monthlyVoiceVolumeDetail,exclusiveScopeSelection});
+    window.MarketsDomain=Object.freeze({config,browserMarket,benchmarkWeightedRows,finite,sum,sumOrNull,mean,weightedMean,groupBy,appName,isCriticalPlatform,selectionRows,coverageRows,trendRows,uniqueStoreRows,volumeSummary,rankRows,rankReviewNpsRows,countBbvaLeaders,availablePeriods,periodModel,ratingAt,evolutionKpis,prepareSeries,latestValue,ratingComparison,monthlyRatingMatrix,previousCalendarMonth,ratingRoundingHalfStep,monthlyNewReviewImpact,monthlyNewReviewHistory,monthlyVoiceScope,monthlyVoiceVolumeDetail,exclusiveScopeSelection});
   })();
 </script>

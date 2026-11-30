@@ -455,8 +455,34 @@
       "Sin series":["No series","Seri yok"],
       "No hay movimientos para este periodo.":["No changes in this period.","Bu dönemde değişim yok."],
       "Pulso mensual de BBVA Empresas":["BBVA Empresas monthly pulse","BBVA Empresas aylık görünümü"],
+      "Voz nueva mes a mes":["New feedback month by month","Ay ay yeni geri bildirimler"],
+      "Histórico hasta el mes seleccionado · nota de las nuevas valoraciones · volumen y efecto por plataforma":["History up to the selected month · new ratings, volume and impact by platform","Seçilen aya kadarki geçmiş · platforma göre yeni puanlar, hacim ve etki"],
+      "Nota mensual de las nuevas valoraciones":["Monthly score of new ratings","Yeni puanlamaların aylık puanı"],
+      "Nota del mes":["Monthly rating","Aylık puan"],
+      "Efecto":["Impact","Etki"],
+      "Total calculable":["Calculable total","Hesaplanabilir toplam"],
+      "Valoraciones de las fichas calculables":["Ratings from calculable listings","Hesaplanabilir kayıtların puanlamaları"],
+      "Sin estimaciones publicables":["No publishable estimates","Yayımlanabilir tahmin yok"],
+      "Se necesitan dos cierres consecutivos con rating y volumen acumulado fiables.":["Two consecutive closes with reliable cumulative ratings and volume are required.","Güvenilir birikimli puan ve hacme sahip iki ardışık kapanış gerekir."],
+      "La ficha compartida no presenta cierres consistentes":["Shared listing has inconsistent closes","Ortak kaydın kapanışları tutarsız"],
+      "El redondeo del rating acumulado impide una estimación fiable":["Cumulative rating rounding prevents a reliable estimate","Birikimli puanın yuvarlanması güvenilir tahmini engelliyor"],
+      "Sin incremento de valoraciones en el mes":["No increase in ratings during the month","Ay içinde puanlama artışı yok"],
+      "Falta uno de los dos cierres comparables":["One of the two comparable closes is missing","Karşılaştırılabilir iki kapanıştan biri eksik"],
+      "Estimación estable":["Stable estimate","Kararlı tahmin"],
+      "Estimación orientativa":["Indicative estimate","Yaklaşık tahmin"],
+      "Estimación sensible al redondeo":["Estimate sensitive to rounding","Yuvarlamaya duyarlı tahmin"],
+      "Calculando la voz nueva del mes":["Calculating new monthly feedback","Aylık yeni geri bildirimler hesaplanıyor"],
+      "No todas las valoraciones incluyen una reseña: una valoración es una puntuación en estrellas; una reseña añade un comentario escrito.":["Not every rating includes a review: a rating is a star score; a review adds a written comment.","Her puanlama yorum içermez: puanlama yıldızla verilen puandır; yorum ise yazılı bir değerlendirme ekler."],
+      "La nota mensual se estima con dos cierres acumulados consecutivos. Efecto: diferencia frente al rating acumulado anterior, no su variación. El volumen es el incremento neto de valoraciones, aunque la nota no sea estimable. Solo se muestran fichas independientes; el total pondera las fichas calculables. El mes en curso es provisional.":["The monthly score is estimated from two consecutive cumulative closes. Impact: difference from the previous cumulative rating, not its change. Volume is the net increase in ratings, even if the score cannot be estimated. Only independent listings are shown; the total weights calculable listings. The current month is provisional.","Aylık puan iki ardışık birikimli kapanıştan tahmin edilir. Etki: önceki birikimli puanla farktır, birikimli puanın değişimi değildir. Puan tahmin edilemese bile hacim net puanlama artışıdır. Yalnızca bağımsız mağaza kayıtları gösterilir; toplam hesaplanabilir kayıtları ağırlıklandırır. İçinde bulunulan ay geçicidir."],
+      "Solo se muestran fichas independientes con nota o volumen mensual disponible.":["Only independent listings with a monthly score or volume available are shown.","Yalnızca aylık puanı veya hacmi mevcut olan bağımsız kayıtlar gösterilir."],
+      "Precisión insuficiente":["Insufficient precision","Yetersiz hassasiyet"],
+      "Contador reducido":["Count decreased","Sayı azaldı"],
+      "El contador acumulado ha disminuido":["The cumulative count has decreased","Birikimli sayı azaldı"],
+      "Sin incremento":["No increase","Artış yok"],
+      "Sin base comparable":["No comparable baseline","Karşılaştırılabilir baz yok"],
+      "Sin estimación":["No estimate","Tahmin yok"],
       "Voz nueva del mes":["New feedback this month","Ayın yeni geri bildirimleri"],
-      "Qué nota dejan las nuevas reseñas":["What rating do new reviews give?","Yeni yorumların puanı nedir?"],
+      "Qué nota dejan las nuevas valoraciones":["What score do new ratings give?","Yeni puanlamaların puanı nedir?"],
       "Histórico hasta el cierre seleccionado · rating y reseñas por plataforma":["History through the selected close · ratings and reviews by platform","Seçili kapanışa kadar geçmiş · platforma göre puan ve yorumlar"],
       "Diferencia entre la nota del mes y el rating previo de la misma ficha.":["Difference between the month's rating and the previous rating for the same listing.","Ayın puanı ile aynı mağaza kaydının önceki puanı arasındaki fark."],
       "Cómo leerlo":["How to read this","Nasıl okunur"],
@@ -1010,19 +1036,19 @@
     }
     function renderNewReviewImpact(period,trends){
       if(state.trendsLoading){
-        $("new-review-meta").textContent="Actualizando cierres";
-        $("new-review-impact").innerHTML=U.loading("Calculando la voz nueva del mes","Se validan volumen, continuidad y precisión antes de publicar el resultado.");
+        $("new-review-meta").textContent=translate("Actualizando cierres");
+        $("new-review-impact").innerHTML=U.loading(translate("Calculando la voz nueva del mes"),"");
         return;
       }
-      const inferGeography=monthlyFilters.inferGeography;
-      const model=D.monthlyNewReviewImpact(trends,state.snapshot,{...selection(),app:state.evolutionApp,inferGeography},period);
-      $("new-review-meta").textContent=model.previousPeriod?`${monthLabel(model.previousPeriod)} → ${monthLabel(model.period)} · ${countryLabel(state.country)}`:"Sin base mensual";
-      $("new-review-impact").innerHTML=C.newReviewImpact(model,{format:fmt,integer,signed,showScopes:state.country==="ALL",translate});
+      const model=D.monthlyNewReviewHistory(trends,state.snapshot,{...selection(),app:state.evolutionApp},period,mobileViewport.matches?2:6,mobileViewport.matches);
+      $("new-review-meta").textContent=model.periods.length?`${monthLabel(model.periods[0])} → ${monthLabel(model.periods.at(-1))} · ${countryLabel(state.country)}`:translate("Sin cierres");
+      $("new-review-impact").innerHTML=C.newReviewImpact(model,{format:fmt,integer,signed,monthLabel,currentMonth:reviewDates().end.slice(0,7),showScopes:state.country==="ALL",translate});
+      // Export the same visible platform/listing history, not the weighted total
+      // as additional detail rows (which would double-count the listing volume).
       setExportSheet("evolution","Voz nueva del mes",state.country,
-        [["Mes de cierre",period],["Aplicación",state.evolutionApp],["Inferir datos",reviewFilterLabel("inferGeography",inferGeography)]],
-        ["Aplicación (clave)","Plataforma","Alcance de la ficha","Rating anterior","Rating actual","Rating del mes","Valoraciones","Efecto","Procedencia del volumen"],
-        model.rows.map(row=>[row.appKey,row.platform,D.monthlyVoiceScope(row),row.previousRating,row.currentRating,
-          row.rating??"N/D",row.newReviews??"N/D",row.impact??"N/D",D.monthlyVoiceVolumeDetail(row)]));
+        [["Mes de cierre",period],["Aplicación",state.evolutionApp]],
+        ["Mes","Aplicación (clave)","Plataforma","Geografía","Alcance de la ficha","Rating anterior","Rating actual","Rating del mes","Valoraciones","Efecto","Procedencia del volumen","Motivo sin estimación"],
+        model.blocks.flatMap(block=>block.rows.flatMap(series=>series.cells.map((row,index)=>[model.periods[index],series.appKey,block.platform,row?.scopeLabel||row?.country||series.scopeLabel||series.country,D.monthlyVoiceScope(row||series),row?.previousRating??"N/D",row?.currentRating??"N/D",row?.rating??"N/D",row?.newReviews??"N/D",row?.impact??"N/D",row?D.monthlyVoiceVolumeDetail(row):"Sin dato",row?.available?"":row?.reason||"MISSING_BASE"]))));
     }
 
     const benchmarkModels=new Map();
@@ -2647,9 +2673,32 @@
       const pipeline=system.reviewPipeline, operations=system.operations;
       renderAdminJobSettings(operations, pipeline, system);
       const latest=runs[0], config=operations?.config||{};
-      const index=operations?.index, geo=operations?.geography, maintenance=operations?.maintenance, backup=operations?.backup, androidMetadata=operations?.androidMetadata;
+      const index=operations?.index, geo=operations?.geography, maintenance=operations?.maintenance, backup=operations?.backup;
       const waiting=job=>job?.runningUntil>Date.now()?"En curso":job?.error?"Reintento pendiente":job?.complete?"Completado":
         operations?.activeReviewStage?"Esperando "+operations.activeReviewStage:"Pendiente del supervisor";
+      const metadataJob=(id,platform)=>{
+        const job=operations?.[id], audit=[1,2].includes(job?.auditVersion)?job.audit:null;
+        const warnings=audit&&["missing","outdated","conflicts","duplicates","missingStorefront","invalidMetadata","rejected","paginationWarnings","failedListings"].some(key=>audit[key]>0);
+        const status=waiting(job);
+        const extraFindings=audit?[
+          [audit.conflicts,"discrepancias"],[audit.duplicates,"claves duplicadas"],
+          ...(platform==="Android"?[[audit.missingStorefront,"sin registro del escaparate"]]:[]),
+          [audit.invalidMetadata,"metadatos inválidos"],[audit.rejected,"entradas no interpretadas"],
+          [audit.paginationWarnings,"avisos de paginación"],[audit.failedListings,"fichas no accesibles tras reintentos"]
+        ].filter(([value])=>value>0).map(([value,label])=>`${integer(value)} ${label}`).join(" · "):"";
+        const findings=audit?[
+          `${integer(audit.checked)} observaciones · ${integer(audit.matched)} localizadas`,
+          `${integer(audit.missing)} no persistidas · ${integer(audit.outdated)} desactualizadas`,
+          extraFindings,
+          ...(job.lastStorefront?[`Último escaparate: ${job.lastStorefront.appKey} · ${job.lastStorefront.country} · ${integer(job.lastStorefront.storefrontMatched)}/${integer(job.lastStorefront.checked)} observaciones conciliadas en el escaparate · ${job.lastStorefront.completeWindow?"Fin del recorrido devuelto":"Ventana parcial"}`]:[]),
+          [`Ventana: hasta ${job.windowPages} páginas/ficha`,audit.limitedListings?`${integer(audit.limitedListings)} fichas con más páginas`:"",audit.emptyPages?`${integer(audit.emptyPages)} páginas vacías`:""].filter(Boolean).join(" · "),
+          ...(job.lastFinding?[`Último hallazgo: ${job.lastFinding.appKey} · ${job.lastFinding.country} · ${dateTimeLabel(job.lastFinding.checkedAt)}${job.lastFinding.firstAffectedMonth?` · ${job.lastFinding.firstAffectedMonth}${job.lastFinding.lastAffectedMonth!==job.lastFinding.firstAffectedMonth?" – "+job.lastFinding.lastAffectedMonth:""}`:""}`]:[])
+        ].filter(Boolean).join(" | "):"Auditoría aún no ejecutada";
+        return {id,priority:6,group:"Mantenimiento y backup",name:`Refresco de metadatos ${platform}`,...job,
+          status:status==="Completado"?(audit?(audit.failedListings?"Recorrido parcial · revisar":warnings?"Completado con avisos":!audit.checked?"Completado · sin reseñas visibles":"Completado"):"Auditoría pendiente"):status,
+          auditWarning:Boolean(warnings), auditDetail:findings,
+          detail:job?`${integer(job.pages||0)} páginas · ${integer(job.updated||0)} reseñas actualizadas`:""};
+      };
       const delivery=(id,fallback)=>{
         const timing=system.deliveryTiming?.[id], audit=system.deliveries?.[id];
         const data=Date.parse(timing?.startedAt)>=Date.parse(audit?.startedAt||0)?{...audit,...timing}:audit||{};
@@ -2701,8 +2750,8 @@
         {id:"geography",priority:3,group:"Inferencia geográfica",name:"Inferencia geográfica Android",...geo,status:waiting(geo),
           done:geo?.processed,total:geo?.last?geo.total:undefined,
           detail:geo?`${integer(geo.processed)} Android sin geografía revisadas · ${integer(geo.counts?.INFERIDO||0)} inferidas · ${integer(geo.counts?.NO_ATRIBUIBLE||0)} no atribuibles`:""},
-        {id:"androidMetadata",priority:6,group:"Mantenimiento y backup",name:"Refresco de metadatos Android",...androidMetadata,status:waiting(androidMetadata),
-          detail:androidMetadata?`${integer(androidMetadata.pages||0)} páginas · ${integer(androidMetadata.updated||0)} reseñas actualizadas`:""},
+        metadataJob("androidMetadata","Android"),
+        metadataJob("iosMetadata","iOS"),
         {id:"maintenance",priority:6,group:"Mantenimiento y backup",name:"Mantenimiento incremental",...maintenance,done:maintenance?.total,
           detail:maintenance?.total==null?"":`${maintenance.invalid} inválidas · ${maintenance.duplicates} duplicadas · ${maintenance.archived||0} archivadas`},
         {...backup,id:"backup",priority:6,group:"Mantenimiento y backup",name:"Backup mensual",done:backup?.id?1:0,total:1},
@@ -2710,7 +2759,7 @@
           detail:job.changed==null?"":job.changed?"Cambios detectados":"Sin cambios"}))
       ];
       const actions={backup:"Crear copia mensual",index:"Clasificar pendientes",geography:"Iniciar inferencia",maintenance:"Iniciar mantenimiento",
-        publish:"Generar snapshots",androidMetadata:"Solicitar refresco",taxonomy:"Actualizar catálogo",taxonomyTranslation:"Traducir pendientes"};
+        publish:"Generar snapshots",androidMetadata:"Solicitar refresco",iosMetadata:"Solicitar refresco",taxonomy:"Actualizar catálogo",taxonomyTranslation:"Traducir pendientes"};
       const groups=new Map();
       for(const job of jobs){
         const saved=config[job.id]||{};
@@ -2719,7 +2768,7 @@
         job.schedule=saved.time||job.schedule;
         job.timeZone=saved.timeZone||system.timeZone;
         const retry=operations?.jobRetries?.[job.id];
-        if(retry){job.retryAt=retry.next;job.error=retry.error}
+        if(retry){job.retryAt=retry.next;job.error=retry.error;if(["androidMetadata","iosMetadata"].includes(job.id)&&job.status!=="En curso")job.status="Reintento pendiente"}
         if(operations?.queuedJobs?.includes(job.id)&&job.status!=="En curso")job.status="En cola";
         const key=job.priority+"|"+job.group;
         if(!groups.has(key))groups.set(key,{name:job.group,priority:job.priority,jobs:[]});
@@ -2728,19 +2777,19 @@
       const statusLine=(label,value)=>value?`<p class="small muted">${label}: ${U.esc(dateTimeLabel(value))}</p>`:"";
       const processCard=job=>{
         const status=job.status||"Programado";
-        const tone=!job.enabled?"inactive":job.error||/ERROR|Fallid|Revisar|Sin activador/i.test(status)?"error":
+        const tone=!job.enabled?"inactive":job.error||job.auditWarning||/ERROR|Fallid|Revisar|Sin activador/i.test(status)?"error":
           /^(Activo|OK|Completad)/i.test(status)?"complete":"pending";
         const confirmed=Number.isInteger(job.total)&&Number.isInteger(job.done);
         const progress=confirmed&&job.total>0&&job.done>=0&&job.done<=job.total
-          ? `<progress value="${job.id==="analyticsSource"||status==="En curso"?job.done:job.total}" max="${job.total}" aria-label="${U.esc(job.name)}"></progress><p class="small muted">${job.id==="alerts"?`${integer(job.done)} / ${integer(job.total)} destinatarios`:`${job.done}/${job.total}`}</p>`
-          : status==="En curso"||job.id==="analyticsSource"?`<progress aria-label="${U.esc(job.name)}"></progress>`:`<progress value="1" max="1" aria-label="${U.esc(job.name)}"></progress>`;
+          ? `<progress value="${["analyticsSource","androidMetadata","iosMetadata"].includes(job.id)||status==="En curso"?job.done:job.total}" max="${job.total}" aria-label="${U.esc(job.name)}"></progress><p class="small muted">${job.id==="alerts"?`${integer(job.done)} / ${integer(job.total)} destinatarios`:`${job.done}/${job.total}`}</p>`
+          : confirmed&&job.total===0&&job.complete?`<p class="small muted">Sin fichas configuradas</p>`:status==="En curso"||["analyticsSource","androidMetadata","iosMetadata"].includes(job.id)?`<progress aria-label="${U.esc(job.name)}"></progress>`:`<progress value="1" max="1" aria-label="${U.esc(job.name)}"></progress>`;
         return `<article class="process-card"><div class="schedule-heading"><h4>${U.esc(job.name)}</h4>
           <span class="process-state" data-status="${tone}">${job.enabled?U.esc(status):"Inactivo"}</span></div>
           <p class="small muted">${[job.schedule,job.timeZone].filter(Boolean).map(U.esc).join(" · ")}</p>${progress}
           ${statusLine("Última ejecución",job.updatedAt)}${statusLine("Próximo turno estimado",job.nextTurnAt)}${statusLine("Último envío",job.deliveredAt)}
           ${job.waitingFor?`<p class="small muted">Trabajo activo · ${U.esc(job.waitingFor)}</p>`:""}${statusLine("Último avance",job.lastProgressAt)}${statusLine("Último éxito",job.lastSuccessAt)}
           ${statusLine("Reintento",job.retryAt?new Date(job.retryAt).toISOString():"")}
-          ${job.detail?`<p class="small muted">${U.esc(job.detail)}</p>`:""}${job.error?`<p>${U.esc(job.error)}</p>`:""}
+          ${job.detail?`<p class="small muted">${U.esc(job.detail)}</p>`:""}${job.auditDetail?`<div class="metadata-audit"><strong>Conciliación de reseñas públicas</strong>${job.auditDetail.split(" | ").map(line=>`<p class="small muted">${U.esc(line)}</p>`).join("")}<p class="small muted">Compara las reseñas visibles en la ventana, no las valoraciones ni el histórico completo. Las no persistidas pueden ser posteriores a la última captura. Los hallazgos no se reparan automáticamente.</p></div>`:""}${job.error?`<p>${U.esc(job.error)}</p>`:""}
           ${job.id==="ratings"?`<button id="admin-recovery" class="button" type="button" data-run-job="ratings" ${["En curso","En cola"].includes(status)?"disabled":""}>Solicitar recuperación de ratings</button>`:operations?.owner&&actions[job.id]?`<button class="button" type="button" data-run-job="${job.id}" ${!job.enabled||["En curso","En cola"].includes(status)?"disabled":""}>${actions[job.id]}</button>`:""}</article>`;
       };
       const root=$("admin-jobs");
@@ -2773,7 +2822,7 @@
         <button class="button" type="submit">Guardar</button></form>`;
       const jobs=[...(pipeline?.jobs||[]).filter(job=>job.priority),...(system.functionalJobs||[]),
         {id:"index",name:"Clasificación de reseñas",priority:3},{id:"geography",name:"Inferencia geográfica Android",priority:3},{id:"backup",name:"Backup mensual",priority:6},{id:"maintenance",name:"Mantenimiento",priority:6},
-        {id:"androidMetadata",name:"Refresco de metadatos Android",priority:6}];
+        {id:"androidMetadata",name:"Refresco de metadatos Android",priority:6},{id:"iosMetadata",name:"Refresco de metadatos iOS",priority:6}];
       const forms=jobs.map(job=>{
         const settings=operations.config[job.id]||{};
         const enabled=settings.enabled ?? true;

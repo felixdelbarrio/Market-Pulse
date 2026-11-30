@@ -376,7 +376,7 @@ test("modular client JavaScript compiles and Index composes every layer", () => 
   assert.doesNotMatch(app, /monthly-review-segment/);
   assert.match(evolutionMarkup, /id="review-gap-panel"[\s\S]*id="review-gap-title"[\s\S]*id="review-deltas"/);
   assert.match(evolutionMarkup, /id="evolution-filters"[\s\S]*name="audience"[\s\S]*name="inferGeography"[\s\S]*<\/form>/);
-  assert.match(evolutionMarkup, /id="monthly-matrix"[\s\S]*id="review-deltas"[\s\S]*id="review-examples"[\s\S]*id="new-review-impact"/);
+  assert.match(evolutionMarkup, /id="monthly-matrix"[\s\S]*id="new-review-impact"[\s\S]*id="review-deltas"[\s\S]*id="review-examples"/);
   assert.match(analyticsMarkup, /class="annual-chart-layout">\s*<div id="annual-chart"[^>]*><\/div>\s*<aside id="annual-series"[^>]*><\/aside>/);
   assert.match(analyticsMarkup, /id="review-heatmap"[\s\S]*id="analytics-entity"[\s\S]*id="annual-chart"[\s\S]*id="annual-nps-chart"[\s\S]*id="review-annual"/);
   const charts = fs.readFileSync(new URL("../src/Charts.html", import.meta.url), "utf8");
@@ -384,9 +384,9 @@ test("modular client JavaScript compiles and Index composes every layer", () => 
   assert.match(charts, /<\/span><b aria-label="Rating/);
   assert.match(charts, /function monthlyMatrix/);
   assert.match(charts, /function newReviewImpact/);
-  assert.match(charts, /validPlatforms=platformModels\.filter\(item=>finite\(item\.rating\)\)/);
-  assert.match(charts, /platformCards=validPlatforms\.map/);
-  assert.match(charts, /class="new-review-unavailable"/);
+  assert.match(charts, /class="new-review-platform"/);
+  assert.doesNotMatch(charts, /new-review-mini|new-review-unavailable|new-review-platform-card/);
+  assert.match(app, /monthlyNewReviewHistory\(trends,state\.snapshot,[^\n]+mobileViewport\.matches\?2:6,mobileViewport\.matches\)/);
   assert.doesNotMatch(charts, /platformBadge/);
   assert.match(app, /const mobileViewport=window\.matchMedia\("\(max-width:780px\)"\)/);
   assert.match(app, /monthlyRatingMatrix\(trends,state\.snapshot,selected,period,mobileViewport\.matches\?2:6,mobileViewport\.matches\)/);
@@ -693,7 +693,7 @@ test("new-review impact never blends Android, iOS or Huawei and deduplicates a s
     D:browser.MarketsDomain, $:id=>elements[id], selection:()=>({country:browser.state.country,platform:"ALL"}),
     fmt:value=>String(value), integer:value=>String(value), signed:value=>String(value),
     translate:String, countryLabel:String, monthLabel:String, reviewFilterLabel:(_key,value)=>value,
-    MarketsUI:{esc:String}, setExportSheet:(_view,_title,country,filters,header,rows)=>{sheet={country,filters,header,rows};}
+    MarketsUI:{esc:String,empty:(title,detail)=>title+" "+detail}, mobileViewport:{matches:false}, reviewDates:()=>({end:"2026-07-31"}), setExportSheet:(_view,_title,country,filters,header,rows)=>{sheet={country,filters,header,rows};}
   });
   vm.runInContext(clientScript(fs.readFileSync(new URL("../src/Charts.html", import.meta.url), "utf8")), browser);
   browser.C=browser.MarketsCharts;
@@ -702,14 +702,10 @@ test("new-review impact never blends Android, iOS or Huawei and deduplicates a s
     browser.state.country=country;
     browser.monthlyFilters.inferGeography=setting;
     browser.renderNewReviewImpact(month,trends);
-    const row=sheet.rows.find(row=>row[1]==="Android");
     assert.equal(sheet.country,country);
     assert.equal(sheet.filters[0][1],month);
-    assert.equal(row[2],"Ficha Android multipaís");
-    assert.equal(row[6],"N/D");
-    assert.equal(row[5],month==="2026-06"?"N/D":android(voice(country,setting)).rating);
-    assert.ok(elements["new-review-impact"].innerHTML.includes(row[2]));
-    assert.ok(elements["new-review-impact"].innerHTML.includes(row[8]));
+    assert.equal(sheet.rows.some(row=>row[2]==="Android"),false);
+    assert.doesNotMatch(elements["new-review-impact"].innerHTML,/data-platform="Android"|Ficha Android multipaís/);
   }
 });
 
