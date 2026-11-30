@@ -521,13 +521,13 @@ const MARKETS_REVIEW_JOB_SETTINGS = 'MARKETS_REVIEW_JOB_SETTINGS';
 
 function marketsReviewJobSettings_(properties) {
   const scheduled = { enabled: true, priority: 6, time: '08:00', timeZone: MARKETS_CONFIG.timeZone };
-  return { maintenance: { ...scheduled }, backup: { ...scheduled }, androidMetadata: { ...scheduled, time: '18:00' },
+  return { maintenance: { ...scheduled }, backup: { ...scheduled }, androidMetadata: { ...scheduled, time: '18:00' }, iosMetadata: { ...scheduled, time: '18:00' },
     ...(safeJsonParse_(properties.getProperty(MARKETS_REVIEW_JOB_SETTINGS) || '{}') || {}) };
 }
 
 function saveMarketsReviewJobSettings(id, payload) {
   const { email } = requireMarketsReviewOwner_();
-  const allowed = [...MARKETS_REVIEW_PIPELINE_STAGES.map(job => job.id), 'index', 'geography', 'taxonomy', 'taxonomyTranslation', 'backup', 'maintenance', 'androidMetadata'];
+  const allowed = [...MARKETS_REVIEW_PIPELINE_STAGES.map(job => job.id), 'index', 'geography', 'taxonomy', 'taxonomyTranslation', 'backup', 'maintenance', 'androidMetadata', 'iosMetadata'];
   if (!allowed.includes(id) || typeof payload?.enabled !== 'boolean' ||
       !Number.isInteger(payload.priority) || payload.priority < 1 || payload.priority > 6 ||
       !/^([01]\d|2[0-3]):[0-5]\d$/.test(payload.time) ||
@@ -562,9 +562,14 @@ function marketsAdminReviewOperations_(email) {
   const now = Date.now();
   const pipeline = readMarketsReviewPipeline_(properties);
   const activeReviewStage = pipeline?.leaseUntil > now ? pipeline.jobs[pipeline.stage]?.label || '' : '';
-  const metadataState = safeJsonParse_(properties.getProperty('MARKETS_PLAY_METADATA_REFRESH') || 'null');
-  const androidMetadata = metadataState && Object.fromEntries(
-    ['done', 'total', 'pages', 'updated', 'updatedAt', 'complete', 'runningUntil'].map(field => [field, metadataState[field]]));
+  const metadataStatus = key => {
+    const state = safeJsonParse_(properties.getProperty(key) || 'null');
+    if (!state) return null;
+    // Never expose continuation tokens, source text or review identifiers.
+    return Object.fromEntries(['day', 'done', 'total', 'pages', 'updated', 'updatedAt', 'complete', 'runningUntil', 'windowPages', 'auditVersion', 'audit', 'lastFinding', 'lastStorefront'].map(field => [field, state[field]]));
+  };
+  const androidMetadata = metadataStatus('MARKETS_PLAY_METADATA_REFRESH');
+  const iosMetadata = metadataStatus('MARKETS_IOS_METADATA_REFRESH');
   const workerScheduledAt = Number(properties.getProperty('MARKETS_REVIEW_WORKER_AT')) || 0;
   const nextWorkerAt = workerScheduledAt + 60000;
   return {
@@ -577,7 +582,7 @@ function marketsAdminReviewOperations_(email) {
     interval: Number(properties.getProperty(MARKETS_REVIEW_INTERVAL)) || 15,
     supervisorLast: properties.getProperty('MARKETS_REVIEW_SUPERVISOR_LAST'),
     geography: typeof MARKETS_GEO_AUDIT_PROPERTY === 'string' ? safeJsonParse_(properties.getProperty(MARKETS_GEO_AUDIT_PROPERTY)) : null,
-    androidMetadata,
+    androidMetadata, iosMetadata,
     ratingSchedule: safeJsonParse_(properties.getProperty('MARKETS_UNIFIED_RUN:ratings') || 'null'),
     queuedJobs: ['ratings', ...MARKETS_REVIEW_MANUAL_IDS].filter(id => properties.getProperty(MARKETS_REVIEW_MANUAL + id)),
     jobRetries: Object.fromEntries(MARKETS_REVIEW_MANUAL_IDS.flatMap(id => {
@@ -612,7 +617,7 @@ function marketsAdminReviewOperations_(email) {
 
 const MARKETS_REVIEW_MANUAL = 'MARKETS_REVIEW_MANUAL:';
 const MARKETS_REVIEW_AUX_RETRY = 'MARKETS_REVIEW_AUX_RETRY:';
-const MARKETS_REVIEW_MANUAL_IDS = ['index', 'geography', 'taxonomy', 'taxonomyTranslation', 'maintenance', 'backup', 'publish', 'androidMetadata'];
+const MARKETS_REVIEW_MANUAL_IDS = ['index', 'geography', 'taxonomy', 'taxonomyTranslation', 'maintenance', 'backup', 'publish', 'androidMetadata', 'iosMetadata'];
 
 function marketsReviewSnapshotRefreshDue_(properties, now) {
   if (typeof MARKETS_REVIEW_SNAPSHOT_POINTER !== 'string') return false;
@@ -657,7 +662,8 @@ function marketsReviewAuxiliaryTasks_(properties, settings, now, priority, captu
     { id: 'publish', priority: 5, manualOnly: !marketsReviewSnapshotRefreshDue_(properties, now),
       run: () => publishMarketsReviewSnapshot_().complete },
     { id: 'health', priority: 6, run: () => advanceMarketsScheduledOperations_(now, true) },
-    { id: 'androidMetadata', priority: 6, run: () => typeof advanceMarketsAndroidMetadata_ === 'function' && advanceMarketsAndroidMetadata_(now) },
+    { id: 'androidMetadata', priority: 6, run: manual => typeof advanceMarketsAndroidMetadata_ === 'function' && advanceMarketsAndroidMetadata_(now, manual) },
+    { id: 'iosMetadata', priority: 6, run: manual => typeof advanceMarketsIosMetadata_ === 'function' && advanceMarketsIosMetadata_(now, manual) },
     { id: 'taxonomy', priority: 6, run: () => advanceMarketsFunctionalCatalog_({ sync: true, translate: false }) },
     { id: 'maintenance', priority: 6, run: manual => typeof advanceMarketsReviewMaintenance_ === 'function' && advanceMarketsReviewMaintenance_(now, manual) },
     { id: 'backup', priority: 6, run: manual => typeof advanceMarketsMonthlyBackup_ === 'function' && advanceMarketsMonthlyBackup_(now, manual) }
@@ -703,7 +709,10 @@ function runMarketsAuxiliaryTask_(properties, task) {
   } catch (error) {
     publishStatus('ERROR', errorToString_(error).slice(0, 180));
     const failures = (task.retry?.failures || 0) + 1;
-    const next = Date.now() + (failures >= 3 ? 6 * 60 : 5 * Math.pow(2, failures - 1)) * 60000;
+    // Un índice que el publicador acaba de señalar para reparación no debe
+    // quedar seis horas en backoff. Los demás errores mantienen su política.
+    const next = Date.now() + (task.id === 'publish' && error.code === 'REVIEW_INDEX_PENDING'
+      ? 5 : failures >= 3 ? 6 * 60 : 5 * Math.pow(2, failures - 1)) * 60000;
     properties.setProperty(retryKey, JSON.stringify({ failures: failures >= 3 ? 0 : failures, next,
       error: errorToString_(error).slice(0, 180) }));
     return false;

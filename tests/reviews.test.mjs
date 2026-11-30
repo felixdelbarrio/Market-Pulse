@@ -348,7 +348,8 @@ test("country pages and snapshots partition each review by its own storefront ev
   const scopedPage = runtime.getMarketsReviewPage({...extended,page:12});
   assert.equal(scopedPage.page,0);
   assert.equal(scopedPage.total,1);
-  assert.equal(scopedPage.counts.TR,1);
+  assert.deepEqual({...scopedPage.counts},{ES:1});
+  assert.equal(runtime.getMarketsReviewPage({...extended,country:"TR"}).counts.TR,1);
   assert.equal(scopedPage.rows[0].key,"compartida-historica");
   assert.equal(runtime.getMarketsReviewPage(strict).total,1);
   assert.equal(runtime.getMarketsReviewPage({...strict,country:"TR"}).total,1);
@@ -1210,8 +1211,9 @@ test("metadata refresh preserves the review row and removes only changed reply t
     }
   };
   const properties = { setProperty: (name, value) => changes.set(name, value) };
-  const refresh = metadata => local.refreshMarketsAndroidMetadataPage_(sheet, properties, "org.example",
-    [{ id: "review-123", date: old[6], metadata }]);
+  const listing = {platform: "Android", packageName: "org.example", countryCode: "ES"};
+  const refresh = metadata => local.refreshMarketsReviewMetadataBatch_(sheet, properties, listing,
+    [local.marketsAndroidMetadataObservation_(listing, { id: "review-123", date: old[6], metadata })]).updated;
   assert.equal(refresh({ helpful: 7, author: "" }), 1);
   assert.equal(JSON.parse(row[15]).replyTranslations.en, "Original reply");
   assert.equal(JSON.parse(row[15]).author, "Autor");

@@ -376,7 +376,7 @@ test("modular client JavaScript compiles and Index composes every layer", () => 
   assert.doesNotMatch(app, /monthly-review-segment/);
   assert.match(evolutionMarkup, /id="review-gap-panel"[\s\S]*id="review-gap-title"[\s\S]*id="review-deltas"/);
   assert.match(evolutionMarkup, /id="evolution-filters"[\s\S]*name="audience"[\s\S]*name="inferGeography"[\s\S]*<\/form>/);
-  assert.match(evolutionMarkup, /id="monthly-matrix"[\s\S]*id="review-deltas"[\s\S]*id="review-examples"[\s\S]*id="new-review-impact"/);
+  assert.match(evolutionMarkup, /id="monthly-matrix"[\s\S]*id="new-review-impact"[\s\S]*id="review-deltas"[\s\S]*id="review-examples"/);
   assert.match(analyticsMarkup, /class="annual-chart-layout">\s*<div id="annual-chart"[^>]*><\/div>\s*<aside id="annual-series"[^>]*><\/aside>/);
   assert.match(analyticsMarkup, /id="review-heatmap"[\s\S]*id="analytics-entity"[\s\S]*id="annual-chart"[\s\S]*id="annual-nps-chart"[\s\S]*id="review-annual"/);
   const charts = fs.readFileSync(new URL("../src/Charts.html", import.meta.url), "utf8");
@@ -384,9 +384,9 @@ test("modular client JavaScript compiles and Index composes every layer", () => 
   assert.match(charts, /<\/span><b aria-label="Rating/);
   assert.match(charts, /function monthlyMatrix/);
   assert.match(charts, /function newReviewImpact/);
-  assert.match(charts, /validPlatforms=platformModels\.filter\(item=>finite\(item\.rating\)\)/);
-  assert.match(charts, /platformCards=validPlatforms\.map/);
-  assert.match(charts, /class="new-review-unavailable"/);
+  assert.match(charts, /class="new-review-platform"/);
+  assert.doesNotMatch(charts, /new-review-mini|new-review-unavailable|new-review-platform-card/);
+  assert.match(app, /monthlyNewReviewHistory\(trends,state\.snapshot,[^\n]+mobileViewport\.matches\?2:6,mobileViewport\.matches\)/);
   assert.doesNotMatch(charts, /platformBadge/);
   assert.match(app, /const mobileViewport=window\.matchMedia\("\(max-width:780px\)"\)/);
   assert.match(app, /monthlyRatingMatrix\(trends,state\.snapshot,selected,period,mobileViewport\.matches\?2:6,mobileViewport\.matches\)/);
@@ -528,12 +528,15 @@ test("monthly summary matrix respects filters and marks shared Android volume as
   ];
   const matrix = browser.MarketsDomain.monthlyRatingMatrix(trends, snapshot, { country: "ALL", platform: "ALL" }, "2026-07", 8);
   assert.deepEqual(Array.from(matrix.periods), ["2026-06", "2026-07"]);
-  assert.deepEqual(Array.from(matrix.platforms), ["Android", "iOS"]);
+  assert.deepEqual(Array.from(matrix.platforms), ["Android", "iOS", "Huawei"]);
   assert.equal(matrix.rows.length, 1);
   assert.ok(Math.abs(matrix.rows[0].cells[1].rating - (4.6*1100+4.8*640)/1740) < 1e-10);
   assert.ok(Math.abs(matrix.rows[0].cells[1].delta - ((4.6*1100+4.8*640)/1740-(4.5*1000+4.7*500)/1500)) < 1e-10);
   assert.equal(matrix.rows[0].cells[1].platforms[0].unavailable, true);
   assert.equal(matrix.rows[0].cells[1].platforms[0].value, null);
+  assert.equal(matrix.rows[0].cells[1].platforms[0].rating, 4.6);
+  assert.equal(matrix.rows[0].cells[1].platforms[2].rating, null);
+  assert.equal(matrix.rows[0].cells[1].platforms[2].value, null);
   assert.equal(matrix.rows[0].cells[1].platforms[1].value, 640);
   assert.equal(matrix.hasSharedAndroid, true);
   const ios = browser.MarketsDomain.monthlyRatingMatrix(trends, snapshot, { country: "CO", platform: "iOS" }, "2026-07", 8);
@@ -690,7 +693,7 @@ test("new-review impact never blends Android, iOS or Huawei and deduplicates a s
     D:browser.MarketsDomain, $:id=>elements[id], selection:()=>({country:browser.state.country,platform:"ALL"}),
     fmt:value=>String(value), integer:value=>String(value), signed:value=>String(value),
     translate:String, countryLabel:String, monthLabel:String, reviewFilterLabel:(_key,value)=>value,
-    MarketsUI:{esc:String}, setExportSheet:(_view,_title,country,filters,header,rows)=>{sheet={country,filters,header,rows};}
+    MarketsUI:{esc:String,empty:(title,detail)=>title+" "+detail}, mobileViewport:{matches:false}, reviewDates:()=>({end:"2026-07-31"}), setExportSheet:(_view,_title,country,filters,header,rows)=>{sheet={country,filters,header,rows};}
   });
   vm.runInContext(clientScript(fs.readFileSync(new URL("../src/Charts.html", import.meta.url), "utf8")), browser);
   browser.C=browser.MarketsCharts;
@@ -699,14 +702,10 @@ test("new-review impact never blends Android, iOS or Huawei and deduplicates a s
     browser.state.country=country;
     browser.monthlyFilters.inferGeography=setting;
     browser.renderNewReviewImpact(month,trends);
-    const row=sheet.rows.find(row=>row[1]==="Android");
     assert.equal(sheet.country,country);
     assert.equal(sheet.filters[0][1],month);
-    assert.equal(row[2],"Ficha Android multipaís");
-    assert.equal(row[6],"N/D");
-    assert.equal(row[5],month==="2026-06"?"N/D":android(voice(country,setting)).rating);
-    assert.ok(elements["new-review-impact"].innerHTML.includes(row[2]));
-    assert.ok(elements["new-review-impact"].innerHTML.includes(row[8]));
+    assert.equal(sheet.rows.some(row=>row[2]==="Android"),false);
+    assert.doesNotMatch(elements["new-review-impact"].innerHTML,/data-platform="Android"|Ficha Android multipaís/);
   }
 });
 
@@ -1069,4 +1068,51 @@ test("monthly gaps use the same column definitions for the table and workbook", 
   assert.equal(columns[3].label, "Geografía inferida o validada");
   assert.deepEqual(Array.from(columns, column => column.value(gap)), ["Generalista", 100, 4, 3, 0, 100, 0, 100, 105]);
   assert.match(source, /reviewGapColumns\.map\(column=>column\.label\),data\.deltas\.map\(row=>reviewGapColumns\.map\(column=>column\.value\(row\)\)\)/);
+});
+
+test('monthly pulse renders independent store ratings and exact counts from cached trend rows, including gaps and zero',()=>{
+  const browser={};browser.window=browser;vm.createContext(browser);
+  for(const file of ['Domain.html','Components.html','Charts.html'])vm.runInContext(clientScript(fs.readFileSync(new URL('../src/'+file,import.meta.url),'utf8')),browser);
+  const D=browser.MarketsDomain,C=browser.MarketsCharts;
+  const row=(platform,month,ratingEom,ratingCountEom,extra={})=>({appKey:platform,countryCode:'ES',platform,month,ratingEom,ratingCountEom,isBbva:true,...extra});
+  const rows=[row('Android','2026-09',4.73,7955,{volumeScope:'SHARED_LISTING'}),row('iOS','2026-09',4.1,1987),row('Huawei','2026-09',5,0),row('Android','2026-11',4.77,8595,{volumeScope:'SHARED_LISTING'}),row('iOS','2026-11',4.16,2196),row('Huawei','2026-11',5,null),row('iOS','2026-12',5,9999),row('iOS','2026-11',1,9999,{countryCode:'TR',appKey:'TR'})];
+  const selected={country:'ES',platform:'ALL',app:'BBVA Empresas'};
+  const model=D.monthlyRatingMatrix(rows,[],selected,'2026-11',6);
+  assert.deepEqual(Array.from(model.periods),['2026-09','2026-10','2026-11']);
+  const [sep,oct,nov]=model.rows[0].cells;
+  assert.equal(sep.platforms[2].value,0);assert.equal(oct.rating,null);assert.equal(nov.delta,null);
+  assert.equal(nov.platforms[0].rating,4.77);assert.equal(nov.platforms[0].value,null);assert.equal(nov.platforms[2].rating,5);assert.equal(nov.platforms[2].value,null);
+  const opts={format:(v,n)=>v.toFixed(n),integer:v=>String(v),compactInteger:v=>v>999?'2,2 mil':String(v),monthLabel:String,signed:String,reviewNpsEnabled:false,currentMonth:'2026-11'};
+  // Match the production number formatter's null handling for missing data.
+  opts.format=(v,n)=>Number.isFinite(v)?v.toFixed(n):'—';
+  const html=C.monthlyMatrix(model,opts);
+  assert.match(html,/monthly-review-rating[^>]*>4\.77<\/b>/);assert.match(html,/monthly-review-count unavailable[^>]*>N\/D<\/span>/);assert.match(html,/monthly-review-count[^>]*>0<\/span>/);
+  assert.match(html,/App Store · Valoraciones: 2196/);assert.match(html,/monthly-review-count[^>]*>2,2 mil<\/span>/);assert.match(html,/En curso/);assert.doesNotMatch(html,/9999|2026-12|monthly-nps/);
+  assert.match(C.monthlyMatrix(model,{...opts,currentMonth:'2026-12'}),/Cierre seleccionado/);
+  const mobile=D.monthlyRatingMatrix(rows,[],selected,'2026-11',2,true);assert.deepEqual(Array.from(mobile.periods),['2026-10','2026-11']);
+});
+
+test('dashboard warm cache and persistent fallback preserve store close ratings and counts without extra sheet reads',()=>{
+  const server={console,Date,Utilities,MARKETS_CONFIG:{timeZone:'Europe/Madrid'}};
+  vm.createContext(server);vm.runInContext(sources,server);
+  const entries=new Map(),persistent=new Map(),readCounts={sheet:0};
+  const cache={get:k=>entries.get(k),put:(k,v)=>entries.set(k,v),remove:k=>entries.delete(k),removeAll:ks=>ks.forEach(k=>entries.delete(k))};
+  server.CacheService={getScriptCache:()=>cache};
+  const rows=[{countryCode:'ES',platform:'iOS',segment:'BANK',isBbva:true,month:'2026-11',ratingEom:4.16,ratingCountEom:2196},
+    {countryCode:'ES',platform:'Huawei',segment:'BANK',isBbva:true,month:'2026-11',ratingEom:5,ratingCountEom:1},
+    {countryCode:'TR',platform:'Android',segment:'BANK',isBbva:true,month:'2026-11',ratingEom:4.6,ratingCountEom:2000000}];
+  server.openMarketsSpreadsheet_=()=>{throw new Error('Unexpected Sheets access')};
+  server.buildAllDashboardTrendsForWeb_=()=>{readCounts.sheet++;return rows};
+  server.buildMarketsDashboardBootstrap_=(_ss,trends)=>({meta:{dataDate:'2026-11-30'},snapshot:[],trends});
+  server.tryWriteMarketsPersistentCache_=(name,data)=>{persistent.set(name,JSON.stringify(data));return {ok:true}};
+  server.readMarketsPersistentCache_=name=>JSON.parse(persistent.get(name)||'null');
+  assert.equal(server.refreshMarketsDashboardCache_({}).persistentCacheReady,true);
+  const request={countryCode:'ES',segment:'ALL',months:18};
+  const expected=rows.filter(r=>r.countryCode==='ES');
+  const plain=value=>JSON.parse(JSON.stringify(value));
+  assert.deepEqual(plain(server.getMarketsDashboardTrends(request,true)),expected);
+  entries.clear(); // L1 eviction: existing L2 snapshot still supplies the same fields.
+  assert.deepEqual(plain(server.getMarketsDashboardTrends(request,true)),expected);
+  assert.equal(readCounts.sheet,1);
+  assert.equal(server.MARKETS_WEB.cacheSchemaVersion,'2026.10.21.41');
 });
