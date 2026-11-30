@@ -331,3 +331,23 @@ test('live BEI page on 134155 stored reviews uses original evidence and returns 
   const next=f.api.getMarketsReviewPage({country:'TR',app:'BBVA Empresas',audience:'BEI',start:'2026-11-01',page:1});
   assert.equal(next.total,40);assert.equal(next.rows.length,15);assert.equal(new Set([...page.rows,...next.rows].map(r=>r.key)).size,40);
 });
+
+test('cold monthly panel remains territorial, bounded, and caches the result only after classification succeeds',()=>{
+  const f=fixture(),calls=[];let classified=false;
+  f.api.marketsReviewTopics_=()=>topics;
+  const trRows=[mk('business','2026-11-04',1,'TR'),mk('retail','2026-11-05',5,'TR',{relevance:'NONE'}),mk('historic','2026-10-04',1,'TR'),mk('foreign','2026-11-04',1,'ES')];
+  f.api.queryMarketsReviews_=(_ss,scope,range)=>{
+    calls.push({scope,range});assert.equal(scope.country,'TR');assert.equal(scope.panelLive,true);assert.equal(scope.interactive,true);
+    assert.ok(scope.deadline>f.api.Date.now());assert.equal(scope.audience,'BEI');assert.equal(scope.inferGeography,'NO');
+    assert.equal(range.start,'2026-11-01');assert.equal(range.end,'2026-11-25');
+    if(!classified)throw Object.assign(new Error('classification pending'),{code:'REVIEW_INDEX_PENDING'});
+    return trRows.filter(r=>r.countries.includes(scope.country)&&r.relevance==='BUSINESS'&&r.date>=range.start&&r.date<=range.end);
+  };
+  const scope={...monthly,country:'TR',panel:'monthly',audience:'BEI',inferGeography:'NO'};
+  assert.equal(f.api.getMarketsReviewAnalytics(scope,true),null);assert.equal(calls.length,0);
+  assert.equal(f.api.getMarketsReviewAnalytics({...scope,country:'ALL'}).reviewPending,true);
+  assert.throws(()=>f.api.getMarketsReviewAnalytics({...scope,strictFreshness:true}),/se está publicando/);assert.equal(calls.length,0);
+  const pending=f.api.getMarketsReviewAnalytics(scope);assert.equal(pending.reviewPending,true);assert.equal(pending.pendingReason,'classification');assert.equal(pending.recentTotal,undefined);assert.ok(pending.retryAfterMs>=30000);assert.equal(calls.length,1);
+  classified=true;const data=f.api.getMarketsReviewAnalytics(scope);assert.equal(data.recentTotal,1);assert.equal(data.deltas[0].total,1);assert.equal(data.examples[0].review.key,'business');assert.equal(data.timing.source,'sheet');assert.equal(calls.length,2);
+  assert.equal(f.api.getMarketsReviewAnalytics(scope).recentTotal,1);assert.equal(calls.length,2);
+});

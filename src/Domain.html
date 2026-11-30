@@ -140,24 +140,42 @@
     const monthlyAppMatches=(row,app)=>app==="ALL"||(app?appName(row)===app:row.isBbva);
     function monthlyRatingMatrix(trends,snapshot,selection,endPeriod,limit=8,includePreviousMonth=false){
       const rows=(trends||[]).filter(row=>monthlyAppMatches(row,selection.app)&&finite(row.ratingEom)&&(!endPeriod||row.month<=endPeriod)&&(selection.country==="ALL"||row.countryCode===selection.country)&&(selection.platform==="ALL"||row.platform===selection.platform));
-      const periods=includePreviousMonth&&/^\d{4}-\d{2}$/.test(endPeriod||"")
-        ? [previousCalendarMonth(endPeriod),endPeriod]
-        : [...new Set(rows.map(row=>row.month))].sort().slice(-Math.max(1,limit));
-      const platforms=selection.platform==="ALL"?config.platforms.filter(platform=>isCriticalPlatform(platform)||rows.some(row=>row.platform===platform&&finite(row.ratingEom))):[selection.platform];
+      const observedPeriods=[...new Set(rows.map(row=>row.month))].sort();
+      const periods=[];
+      if(includePreviousMonth&&/^\d{4}-\d{2}$/.test(endPeriod||"")){
+        periods.push(previousCalendarMonth(endPeriod),endPeriod);
+      }else if(observedPeriods.length){
+        // Calendar months, not the last N observations: a missing month stays missing.
+        for(let month=endPeriod||observedPeriods.at(-1);month>=observedPeriods[0]&&periods.length<Math.max(1,limit);month=previousCalendarMonth(month))periods.unshift(month);
+      }
+      const platforms=selection.platform==="ALL"?config.platforms:[selection.platform];
       const metadata=new Map((snapshot||[]).map(row=>[row.appKey,row]));
-      const countryCodes=[...new Set(rows.map(row=>row.countryCode))].sort((a,b)=>(config.countries[a]||a).localeCompare(config.countries[b]||b,"es"));
+      const byCountry=new Map();
+      // Index the existing cached trend rows once. No repeated scans per month/store.
+      for(const row of rows){
+        if(!byCountry.has(row.countryCode))byCountry.set(row.countryCode,{country:row.country,months:new Map()});
+        const months=byCountry.get(row.countryCode).months;
+        if(!months.has(row.month))months.set(row.month,{rows:[],platforms:new Map()});
+        const bucket=months.get(row.month);
+        bucket.rows.push(row);
+        if(!bucket.platforms.has(row.platform))bucket.platforms.set(row.platform,[]);
+        bucket.platforms.get(row.platform).push(row);
+      }
+      const countryCodes=[...byCountry.keys()].sort((a,b)=>(config.countries[a]||a).localeCompare(config.countries[b]||b,"es"));
       const matrixRows=countryCodes.map(countryCode=>{
+        const country=byCountry.get(countryCode);
         const cells=periods.map(month=>{
+          const bucket=country.months.get(month);
           const platformVolumes=platforms.map(platform=>{
-            const matches=rows.filter(row=>row.countryCode===countryCode&&row.month===month&&row.platform===platform);
-            const unavailable=platform==="Android"&&matches.some(row=>(metadata.get(row.appKey)||row).volumeScope==="SHARED_LISTING");
+            const matches=bucket?.platforms.get(platform)||[];
+            const unavailable=platform==="Android"&&matches.some(row=>row.volumeScope==="SHARED_LISTING"||metadata.get(row.appKey)?.volumeScope==="SHARED_LISTING");
+            // A shared listing prevents territorial volume attribution, not the storefront rating.
             return{platform,rating:mean(matches.map(row=>row.ratingEom)),value:unavailable?null:sumOrNull(matches.map(row=>row.ratingCountEom)),unavailable};
           });
-          return{month,rating:weightedMean(rows.filter(row=>row.countryCode===countryCode&&row.month===month),row=>row.ratingEom,false),platforms:platformVolumes};
+          return{month,rating:weightedMean(bucket?.rows||[],row=>row.ratingEom,false),platforms:platformVolumes};
         });
         cells.forEach((cell,index)=>{const previous=index?cells[index-1].rating:null;cell.delta=finite(cell.rating)&&finite(previous)?cell.rating-previous:null});
-        const countryRow=rows.find(row=>row.countryCode===countryCode);
-        return{countryCode,country:config.countries[countryCode]||countryRow?.country||countryCode,cells};
+        return{countryCode,country:config.countries[countryCode]||country.country||countryCode,cells};
       });
       return{periods,platforms,rows:matrixRows,hasSharedAndroid:matrixRows.some(row=>row.cells.some(cell=>cell.platforms.some(item=>item.unavailable)))};
     }

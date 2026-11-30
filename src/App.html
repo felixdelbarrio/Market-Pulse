@@ -13,8 +13,14 @@
       "Variaciones de los bloques funcionales en el mes en curso":["Functional block changes this month","Bu ayın işlev grubu değişimleri"],
       "Variaciones de los bloques funcionales en {month}":["Functional block changes in {month}","{month} dönemindeki işlev grubu değişimleri"],
       "Parámetros del cálculo de ratings, NPS de reseñas y del monitor de salud.":["Rating, review NPS and health monitor settings","Puan, yorum NPS ve sağlık izleme ayarları"],
+      "Rating":["Rating","Puan"],
+      "Market":["Store","Mağaza"],
+      "Val.":["Count","Adet"],
+      "En curso":["In progress","Devam ediyor"],
+      "Volumen compartido sin desglose por geografía":["Shared listing count without geographic breakdown","Coğrafi kırılımı olmayan ortak mağaza kaydı sayısı"],
+      "Cada mes muestra la última observación disponible; el mes en curso es provisional. — sin dato.":["Each month shows the latest available observation; the current month is provisional. — no data.","Her ay mevcut en son gözlemi gösterir; içinde bulunulan ay geçicidir. — veri yok."],
       "Deltas bloques funcionales":["Functional block changes","İşlev grubu değişimleri"],
-      "Histórico hasta el mes seleccionado · rating consolidado y valoraciones por plataforma":["History up to the selected month · consolidated rating and ratings by platform","Seçilen aya kadarki geçmiş · konsolide puan ve platforma göre puanlar"],
+      "Histórico hasta el mes seleccionado · rating consolidado · rating y valoraciones por market":["History up to the selected month · consolidated rating, store rating and rating count","Seçilen aya kadarki geçmiş · konsolide puan, mağaza puanı ve puanlama sayısı"],
       "Evolución mensual del rating y volumen de valoraciones":["Monthly rating trend and rating volume","Aylık puan seyri ve puanlama hacmi"],
       "Clasificación pendiente":["Classification pending","Sınıflandırma bekleniyor"],
       "Cargando bloques y ejemplos":["Loading blocks and examples","Gruplar ve örnekler yükleniyor"],
@@ -121,7 +127,7 @@
       "Frecuencia":["Frequency","Sıklık"],
       "Gestión de suscriptores":["Subscriber management","Abone yönetimi"],
       "Guardar mis alertas":["Save my alerts","Uyarılarımı kaydet"],
-      "Histórico hasta el mes seleccionado · rating consolidado, valoraciones por plataforma y NPS de reseñas":["History up to the selected month · consolidated rating, ratings by platform and review NPS","Seçilen aya kadarki geçmiş · konsolide puan, platforma göre puanlar ve yorum NPS'si"],
+      "Histórico hasta el mes seleccionado · rating consolidado · rating y valoraciones por market · NPS de reseñas":["History up to the selected month · consolidated rating, store rating and rating count, and review NPS","Seçilen aya kadarki geçmiş · konsolide puan, mağaza puanı, puanlama sayısı ve yorum NPS'si"],
       "Identidad y entrega":["Identity and delivery","Kimlik ve gönderim"],
       "Identificador":["Identifier","Tanımlayıcı"],
       "Incidencias de captura":["Collection issues","Veri toplama sorunları"],
@@ -716,7 +722,7 @@
       radarFilters.benchmark?.render();
       $("review-balance-panel").classList.toggle("hidden",!enabled);
       $("monthly-nps-note").classList.toggle("hidden",!enabled);
-      $("monthly-pulse-description").textContent=translate(enabled?"Histórico hasta el mes seleccionado · rating consolidado, valoraciones por plataforma y NPS de reseñas":"Histórico hasta el mes seleccionado · rating consolidado y valoraciones por plataforma");
+      $("monthly-pulse-description").textContent=translate(enabled?"Histórico hasta el mes seleccionado · rating consolidado · rating y valoraciones por market · NPS de reseñas":"Histórico hasta el mes seleccionado · rating consolidado · rating y valoraciones por market");
       renderMonthlyReviewTitles(state.periodYear&&state.periodMonth?`${state.periodYear}-${state.periodMonth}`:"");
       if(!changed)return;
       reviewModeEpoch++;
@@ -989,7 +995,7 @@
       }
       $("monthly-shared-note").classList.toggle("hidden",!model.hasSharedAndroid);
       $("monthly-matrix-meta").textContent=model.periods.length?`${model.periods.length} meses hasta ${monthLabel(model.periods.at(-1))} · ${D.config.platformLabels.ALL}`:"Sin cierres";
-      $("monthly-matrix").innerHTML=C.monthlyMatrix(model,{format:fmt,integer,compactInteger,monthLabel,signed,reviewNpsEnabled,npsReady:npsReady||!state.evolutionApp,
+      $("monthly-matrix").innerHTML=C.monthlyMatrix(model,{format:fmt,integer,compactInteger,monthLabel,signed,translate,currentMonth:reviewDates().end.slice(0,7),reviewNpsEnabled,npsReady:npsReady||!state.evolutionApp,
         showScopes:state.country==="ALL"});
       if(npsReady)appendReviewFreshness($("monthly-matrix"),monthlyPulse.timing);
       const columns=["Mes","Rating consolidado","Variación",...(reviewNpsEnabled?["NPS de reseñas (pp)","Variación NPS (pp)"]:[]),
