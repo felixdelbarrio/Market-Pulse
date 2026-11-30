@@ -63,18 +63,37 @@
       return`<div class="monthly-matrix-scroll"><table class="monthly-matrix"><caption>${ui.esc(options.reviewNpsEnabled===false?"Evolución mensual del rating y volumen de valoraciones":"Evolución mensual del rating, volumen de valoraciones y NPS de reseñas")}</caption><thead><tr>${header}</tr></thead><tbody>${body}</tbody></table></div>`;
     }
     function newReviewImpact(model,options){
-      const ui=window.MarketsUI,{finite,monthlyVoiceScope,monthlyVoiceVolumeDetail}=window.MarketsDomain,translate=options.translate||String,summary=model?.summary||{};
-      if(!model?.previousPeriod||!model?.rows?.length)return ui.empty("Aún no hay base mensual","Se necesitan dos cierres consecutivos con rating y volumen acumulado.");
-      const status=impact=>!finite(impact)?{label:"Sin estimación",tone:"neutral"}:impact>.005?{label:"Impulsa el rating",tone:"positive"}:impact<-.005?{label:"Presiona el rating",tone:"negative"}:{label:"Mantiene el nivel",tone:"neutral"};
-      const reason=row=>row.reasons.includes("SHARED_CONFLICT")?"La ficha compartida no presenta cierres consistentes":row.reasons.includes("ROUNDING")?"El redondeo del rating acumulado impide una estimación fiable":row.reasons.includes("NO_NEW_REVIEWS")?"Sin incremento de valoraciones en el mes":"Falta uno de los dos cierres comparables";
-      const platformModels=summary.platforms||[],validPlatforms=platformModels.filter(item=>finite(item.rating)),unavailablePlatforms=platformModels.filter(item=>!finite(item.rating));
-      const platformCards=validPlatforms.map(item=>{const signal=status(item.impact),platform=item.platform,
-        volume=item.sharedMarket?translate(monthlyVoiceVolumeDetail(item)):`${options.integer(item.newReviews)} ${translate("valoraciones")}`;
-        return`<article class="new-review-platform-card ${signal.tone}"><header><strong>${ui.esc(platform)}</strong><span>${item.availableSeries}/${item.totalSeries} fichas</span></header><div><strong>${options.format(item.rating,2)}<small> / 5</small></strong><b class="${signal.tone}">${ui.esc(signal.label)} · ${ui.esc(options.signed(item.impact))}</b></div><p>${ui.esc(volume)} · ${item.volumeScope==="SHARED_LISTING"?ui.esc(translate(monthlyVoiceScope(item))):ui.esc(item.platform)}</p></article>`}).join("");
-      const unavailableNote=unavailablePlatforms.length?`<div class="new-review-unavailable"><strong>Sin estimación agregada:</strong><span>${unavailablePlatforms.map(item=>`${ui.esc(item.platform)} (${item.availableSeries}/${item.totalSeries} fichas calculables)`).join(" · ")}</span></div>`:"";
-      const rows=model.rows.map(row=>{const signal=status(row.impact),scope=row.scopeLabel||row.country;return`<tr><th scope="row"><strong>${ui.esc(row.platform)}</strong>${options.showScopes?`<small>${ui.esc(scope)}</small>`:""}<small>${ui.esc(translate(monthlyVoiceScope(row)))}</small></th><td><strong>${finite(row.rating)?options.format(row.rating,2):"N/D"}</strong>${finite(row.rating)?" / 5":""}<small>${finite(row.rating)?`Estimación ${row.confidence==="HIGH"?"estable":row.confidence==="MEDIUM"?"orientativa":"sensible al redondeo"}`:ui.esc(reason(row))}</small></td><td><strong>${finite(row.newReviews)?options.integer(row.newReviews):"N/D"}</strong><small>${ui.esc(translate(monthlyVoiceVolumeDetail(row)))}</small></td><td><strong class="${signal.tone}">${finite(row.impact)?ui.esc(options.signed(row.impact)):"N/D"}</strong><small>${ui.esc(translate("vs. rating previo de la misma ficha"))}</small></td><td><span class="new-review-status ${signal.tone}">${ui.esc(signal.label)}</span></td></tr>`}).join("");
-      const coverage=summary.totalSeries?summary.availableSeries/summary.totalSeries:null;
-      return`<div class="new-review-overview"><div class="new-review-platform-grid">${platformCards||'<article class="new-review-platform-card neutral"><header><strong>Sin estimaciones publicables</strong></header><p>El detalle inferior explica qué impide calcular cada ficha.</p></article>'}</div><div class="new-review-mini"><article><span>Cobertura</span><strong>${options.integer(summary.availableSeries)}/${options.integer(summary.totalSeries)}</strong><small>${finite(coverage)?options.format(coverage*100,0)+"% de fichas únicas":"Sin base"}</small></article><article><span>Balance</span><strong>${options.integer(summary.improvingSeries)} / ${options.integer(summary.pressuringSeries)}</strong><small>impulsan / presionan</small></article><article><span>Estables</span><strong>${options.integer(summary.stableSeries)}</strong><small>sin diferencia relevante</small></article></div></div>${unavailableNote}<div class="new-review-table-scroll"><table class="new-review-table"><caption>Rating estimado de las reseñas nuevas por ficha y plataforma</caption><thead><tr><th>Plataforma</th><th>Nota del mes</th><th>${ui.esc(translate("Valoraciones"))}</th><th>Efecto</th><th>Lectura</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+      const ui=window.MarketsUI,{finite,config,monthlyVoiceScope,monthlyVoiceVolumeDetail}=window.MarketsDomain,translate=options.translate||String;
+      if(!model?.blocks?.length)return ui.empty(translate("Sin estimaciones publicables"),translate("Se necesitan dos cierres consecutivos con rating y volumen acumulado fiables."));
+      const header=model.periods.map((month,index)=>{
+        const latest=index===model.periods.length-1;
+        const status=month===options.currentMonth?translate("En curso"):translate("Cierre seleccionado");
+        return `<th scope="col" class="${latest?"latest":""}"><span>${ui.esc(options.monthLabel(month))}</span>${latest?`<small><i></i>${ui.esc(status)}</small>`:""}</th>`;
+      }).join("");
+      const reason=row=>row?.reason==="SHARED_CONFLICT"?"La ficha compartida no presenta cierres consistentes":row?.reason==="ROUNDING"?"El redondeo del rating acumulado impide una estimación fiable":row?.reason==="NO_NEW_REVIEWS"?"Sin incremento de valoraciones en el mes":"Falta uno de los dos cierres comparables";
+      const confidence=row=>row.confidence==="HIGH"?"Estimación estable":row.confidence==="MEDIUM"?"Estimación orientativa":row.confidence==="INDICATIVE"?"Estimación sensible al redondeo":"";
+      const cell=(row,index,total)=>{
+        const available=finite(row?.rating),volume=finite(row?.newReviews)&&(!total||available),hasImpact=finite(row?.impact);
+        const tone=hasImpact&&row.impact>.005?"delta-up":hasImpact&&row.impact<-.005?"delta-down":"";
+        const rating=available?options.format(row.rating,2):"—";
+        const detail=[available?(total?translate("Total calculable"):translate(confidence(row))):translate(reason(row)),row?.scopeLabel].filter(Boolean).join(" · ");
+        const count=volume?options.integer(row.newReviews):row?.sharedMarket?"N/D":"—";
+        const volumeDetail=total?translate("Valoraciones de las fichas calculables"):row?translate(monthlyVoiceVolumeDetail(row)):translate("Sin dato");
+        const impact=hasImpact?options.signed(row.impact):"—";
+        return `<td class="${index===model.periods.length-1?"latest":""}"><div class="monthly-rating new-review-rating"><strong title="${ui.esc(detail)}" aria-label="${ui.esc(translate("Nota del mes")+": "+rating+" · "+detail)}">${ui.esc(rating)}</strong>${available?'<small>/ 5</small>':''}</div><div class="new-review-metrics"><div><span>${ui.esc(translate("Valoraciones"))}</span><b title="${ui.esc(volumeDetail)}" aria-label="${ui.esc(translate("Valoraciones")+": "+count+" · "+volumeDetail)}">${ui.esc(count)}</b></div><div><span>${ui.esc(translate("Efecto"))}</span><b class="${tone}" title="${ui.esc(translate("vs. rating previo de la misma ficha"))}" aria-label="${ui.esc(translate("Efecto")+": "+impact+" · "+translate("vs. rating previo de la misma ficha"))}">${ui.esc(impact)}</b></div></div></td>`;
+      };
+      const scopeRow=(label,detail="")=>`<tr class="monthly-scope new-review-scope"><th scope="rowgroup" colspan="${model.periods.length}">${ui.esc(label)}${detail?`<small>${ui.esc(detail)}</small>`:""}</th></tr>`;
+      return `<div class="new-review-blocks">${model.blocks.map(block=>{
+        const showScopes=options.showScopes||block.rows.length>1;
+        const total=block.total?`${scopeRow(translate("Total calculable"))}<tr class="new-review-total">${block.total.map((row,index)=>cell(row,index,true)).join("")}</tr>`:"";
+        const rows=block.rows.map(row=>{
+          const shared=row.volumeScope==="SHARED_LISTING";
+          const scope=shared?translate(monthlyVoiceScope(row)):row.country;
+          const detail=shared?(row.scopeLabel||(showScopes?row.country:"")):"";
+          return `${showScopes||shared?scopeRow(scope,detail):""}<tr>${row.cells.map((item,index)=>cell(item,index,false)).join("")}</tr>`;
+        }).join("");
+        return `<section class="new-review-platform" data-platform="${ui.esc(block.platform)}"><header class="new-review-platform-head"><h4>${ui.esc(block.platform)}</h4><span>${ui.esc(config.storeLabels[block.platform]||block.platform)}</span></header><div class="monthly-matrix-scroll"><table class="monthly-matrix new-review-matrix"><caption>${ui.esc(translate("Nota mensual de las nuevas valoraciones")+" · "+block.platform)}</caption><thead><tr>${header}</tr></thead><tbody>${total}${rows}</tbody></table></div></section>`;
+      }).join("")}</div>`;
     }
     // Geometry, interaction targets and classes from News Radar's trend-chart.js.
     function reviewBalance(months,series,options){

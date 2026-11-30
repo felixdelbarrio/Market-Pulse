@@ -455,6 +455,24 @@
       "Sin series":["No series","Seri yok"],
       "No hay movimientos para este periodo.":["No changes in this period.","Bu dönemde değişim yok."],
       "Pulso mensual de BBVA Empresas":["BBVA Empresas monthly pulse","BBVA Empresas aylık görünümü"],
+      "Voz nueva mes a mes":["New feedback month by month","Ay ay yeni geri bildirimler"],
+      "Histórico hasta el mes seleccionado · nota de las nuevas valoraciones · volumen y efecto por plataforma":["History up to the selected month · new ratings, volume and impact by platform","Seçilen aya kadarki geçmiş · platforma göre yeni puanlar, hacim ve etki"],
+      "Nota mensual de las nuevas valoraciones":["Monthly score of new ratings","Yeni puanlamaların aylık puanı"],
+      "Nota del mes":["Monthly rating","Aylık puan"],
+      "Efecto":["Impact","Etki"],
+      "Total calculable":["Calculable total","Hesaplanabilir toplam"],
+      "Valoraciones de las fichas calculables":["Ratings from calculable listings","Hesaplanabilir kayıtların puanlamaları"],
+      "Sin estimaciones publicables":["No publishable estimates","Yayımlanabilir tahmin yok"],
+      "Se necesitan dos cierres consecutivos con rating y volumen acumulado fiables.":["Two consecutive closes with reliable cumulative ratings and volume are required.","Güvenilir birikimli puan ve hacme sahip iki ardışık kapanış gerekir."],
+      "La ficha compartida no presenta cierres consistentes":["Shared listing has inconsistent closes","Ortak kaydın kapanışları tutarsız"],
+      "El redondeo del rating acumulado impide una estimación fiable":["Cumulative rating rounding prevents a reliable estimate","Birikimli puanın yuvarlanması güvenilir tahmini engelliyor"],
+      "Sin incremento de valoraciones en el mes":["No increase in ratings during the month","Ay içinde puanlama artışı yok"],
+      "Falta uno de los dos cierres comparables":["One of the two comparable closes is missing","Karşılaştırılabilir iki kapanıştan biri eksik"],
+      "Estimación estable":["Stable estimate","Kararlı tahmin"],
+      "Estimación orientativa":["Indicative estimate","Yaklaşık tahmin"],
+      "Estimación sensible al redondeo":["Estimate sensitive to rounding","Yuvarlamaya duyarlı tahmin"],
+      "Calculando la voz nueva del mes":["Calculating new monthly feedback","Aylık yeni geri bildirimler hesaplanıyor"],
+      "La nota y el efecto usan dos cierres acumulados consecutivos. El mes en curso es provisional. — sin estimación fiable; N/D sin volumen local verificable. Una ficha Android multipaís no equivale a un rating local. El total incluye solo fichas calculables.":["Rating and impact use two consecutive cumulative closes. The current month is provisional. — no reliable estimate; N/A no verifiable local volume. A multi-country Android listing is not a local rating. The total includes only calculable listings.","Puan ve etki iki ardışık birikimli kapanıştan hesaplanır. İçinde bulunulan ay geçicidir. — güvenilir tahmin yok; N/D doğrulanabilir yerel hacim yok. Çok ülkeli Android kaydı yerel puana eşit değildir. Toplam yalnızca hesaplanabilir kayıtları içerir."],
       "Voz nueva del mes":["New feedback this month","Ayın yeni geri bildirimleri"],
       "Qué nota dejan las nuevas reseñas":["What rating do new reviews give?","Yeni yorumların puanı nedir?"],
       "Histórico hasta el cierre seleccionado · rating y reseñas por plataforma":["History through the selected close · ratings and reviews by platform","Seçili kapanışa kadar geçmiş · platforma göre puan ve yorumlar"],
@@ -1010,19 +1028,20 @@
     }
     function renderNewReviewImpact(period,trends){
       if(state.trendsLoading){
-        $("new-review-meta").textContent="Actualizando cierres";
-        $("new-review-impact").innerHTML=U.loading("Calculando la voz nueva del mes","Se validan volumen, continuidad y precisión antes de publicar el resultado.");
+        $("new-review-meta").textContent=translate("Actualizando cierres");
+        $("new-review-impact").innerHTML=U.loading(translate("Calculando la voz nueva del mes"),"");
         return;
       }
       const inferGeography=monthlyFilters.inferGeography;
-      const model=D.monthlyNewReviewImpact(trends,state.snapshot,{...selection(),app:state.evolutionApp,inferGeography},period);
-      $("new-review-meta").textContent=model.previousPeriod?`${monthLabel(model.previousPeriod)} → ${monthLabel(model.period)} · ${countryLabel(state.country)}`:"Sin base mensual";
-      $("new-review-impact").innerHTML=C.newReviewImpact(model,{format:fmt,integer,signed,showScopes:state.country==="ALL",translate});
+      const model=D.monthlyNewReviewHistory(trends,state.snapshot,{...selection(),app:state.evolutionApp,inferGeography},period,mobileViewport.matches?2:6,mobileViewport.matches);
+      $("new-review-meta").textContent=model.periods.length?`${monthLabel(model.periods[0])} → ${monthLabel(model.periods.at(-1))} · ${countryLabel(state.country)}`:translate("Sin cierres");
+      $("new-review-impact").innerHTML=C.newReviewImpact(model,{format:fmt,integer,signed,monthLabel,currentMonth:reviewDates().end.slice(0,7),showScopes:state.country==="ALL",translate});
+      // Export the same visible platform/listing history, not the weighted total
+      // as additional detail rows (which would double-count the listing volume).
       setExportSheet("evolution","Voz nueva del mes",state.country,
         [["Mes de cierre",period],["Aplicación",state.evolutionApp],["Inferir datos",reviewFilterLabel("inferGeography",inferGeography)]],
-        ["Aplicación (clave)","Plataforma","Alcance de la ficha","Rating anterior","Rating actual","Rating del mes","Valoraciones","Efecto","Procedencia del volumen"],
-        model.rows.map(row=>[row.appKey,row.platform,D.monthlyVoiceScope(row),row.previousRating,row.currentRating,
-          row.rating??"N/D",row.newReviews??"N/D",row.impact??"N/D",D.monthlyVoiceVolumeDetail(row)]));
+        ["Mes","Aplicación (clave)","Plataforma","Geografía","Alcance de la ficha","Rating anterior","Rating actual","Rating del mes","Valoraciones","Efecto","Procedencia del volumen","Motivo sin estimación"],
+        model.blocks.flatMap(block=>block.rows.flatMap(series=>series.cells.map((row,index)=>[model.periods[index],series.appKey,block.platform,row?.scopeLabel||row?.country||series.scopeLabel||series.country,D.monthlyVoiceScope(row||series),row?.previousRating??"N/D",row?.currentRating??"N/D",row?.rating??"N/D",row?.newReviews??"N/D",row?.impact??"N/D",row?D.monthlyVoiceVolumeDetail(row):"Sin dato",row?.available?"":row?.reason||"MISSING_BASE"]))));
     }
 
     const benchmarkModels=new Map();

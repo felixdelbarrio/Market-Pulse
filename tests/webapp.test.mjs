@@ -384,9 +384,9 @@ test("modular client JavaScript compiles and Index composes every layer", () => 
   assert.match(charts, /<\/span><b aria-label="Rating/);
   assert.match(charts, /function monthlyMatrix/);
   assert.match(charts, /function newReviewImpact/);
-  assert.match(charts, /validPlatforms=platformModels\.filter\(item=>finite\(item\.rating\)\)/);
-  assert.match(charts, /platformCards=validPlatforms\.map/);
-  assert.match(charts, /class="new-review-unavailable"/);
+  assert.match(charts, /class="new-review-platform"/);
+  assert.doesNotMatch(charts, /new-review-mini|new-review-unavailable|new-review-platform-card/);
+  assert.match(app, /monthlyNewReviewHistory\(trends,state\.snapshot,[^\n]+mobileViewport\.matches\?2:6,mobileViewport\.matches\)/);
   assert.doesNotMatch(charts, /platformBadge/);
   assert.match(app, /const mobileViewport=window\.matchMedia\("\(max-width:780px\)"\)/);
   assert.match(app, /monthlyRatingMatrix\(trends,state\.snapshot,selected,period,mobileViewport\.matches\?2:6,mobileViewport\.matches\)/);
@@ -693,7 +693,7 @@ test("new-review impact never blends Android, iOS or Huawei and deduplicates a s
     D:browser.MarketsDomain, $:id=>elements[id], selection:()=>({country:browser.state.country,platform:"ALL"}),
     fmt:value=>String(value), integer:value=>String(value), signed:value=>String(value),
     translate:String, countryLabel:String, monthLabel:String, reviewFilterLabel:(_key,value)=>value,
-    MarketsUI:{esc:String}, setExportSheet:(_view,_title,country,filters,header,rows)=>{sheet={country,filters,header,rows};}
+    MarketsUI:{esc:String,empty:(title,detail)=>title+" "+detail}, mobileViewport:{matches:false}, reviewDates:()=>({end:"2026-07-31"}), setExportSheet:(_view,_title,country,filters,header,rows)=>{sheet={country,filters,header,rows};}
   });
   vm.runInContext(clientScript(fs.readFileSync(new URL("../src/Charts.html", import.meta.url), "utf8")), browser);
   browser.C=browser.MarketsCharts;
@@ -702,14 +702,20 @@ test("new-review impact never blends Android, iOS or Huawei and deduplicates a s
     browser.state.country=country;
     browser.monthlyFilters.inferGeography=setting;
     browser.renderNewReviewImpact(month,trends);
-    const row=sheet.rows.find(row=>row[1]==="Android");
+    const row=sheet.rows.find(row=>row[0]===month&&row[2]==="Android");
     assert.equal(sheet.country,country);
     assert.equal(sheet.filters[0][1],month);
-    assert.equal(row[2],"Ficha Android multipaís");
-    assert.equal(row[6],"N/D");
-    assert.equal(row[5],month==="2026-06"?"N/D":android(voice(country,setting)).rating);
-    assert.ok(elements["new-review-impact"].innerHTML.includes(row[2]));
-    assert.ok(elements["new-review-impact"].innerHTML.includes(row[8]));
+    if(month==="2026-06"){
+      assert.equal(sheet.rows.length,0);
+      assert.doesNotMatch(elements["new-review-impact"].innerHTML,/data-platform="Android"/);
+    }else{
+      assert.equal(row[4],"Ficha Android multipaís");
+      assert.equal(row[8],"N/D");
+      assert.equal(row[7],android(voice(country,setting)).rating);
+      assert.ok(elements["new-review-impact"].innerHTML.includes(row[4]));
+      assert.ok(elements["new-review-impact"].innerHTML.includes(row[10]));
+      assert.equal(sheet.rows.filter(row=>row[2]==="Android").length,2);
+    }
   }
 });
 
