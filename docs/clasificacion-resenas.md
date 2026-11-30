@@ -1,61 +1,91 @@
 # Clasificación de reseñas y contratos de operación
 
-Esta guía consolida los contratos vigentes que afectan al saneamiento funcional. La base auditada es `develop` en `623973e`. Las notas `ITERACION_*.md` conservan el contexto de sus cambios y mediciones históricas. Para instalar o desplegar, usa [la guía de Workspace](../GOOGLE_WORKSPACE_SETUP.md) y [la guía de la aplicación web](../WEB_APP.md).
+Documento de referencia de Market Pulse. Describe el código de la copia del proyecto facilitada el 30/11/2026; no acredita el estado de activación en producción. Para arquitectura general, seguridad y despliegue, consultar [README](../README.md).
 
-## Recorrido de datos
+## 1. Dimensiones independientes
 
-`54_Reviews.gs` y `53_PlayReviews.gs` capturan por escaparate y paquete, conservan el original, deduplican por clave y gestionan traducciones de reseñas. `55_ReviewIndex.gs` propone geografía y conserva las adjudicaciones por clave, paquete y huella. Audiencia y clasificación funcional usan el original e influyen en dimensiones distintas. El índice verifica clave, huella y versión. `52_ReviewInsights.gs` publica vistas de Drive mediante puntero con confirmación de versiones y sirve comentarios, analítica, NPS y heatmap. Exportaciones y selección de reseñas destacadas reutilizan los contratos de consulta. `51_ReviewOperations.gs` supervisa capturas, traducción, geografía, índice y publicación. `58_Admin.gs` aplica autorización server-side y ofrece controles de negocio. El canal de alertas de ratings conserva sus propias reglas y su entrega por proveedor.
+Una reseña tiene tres dimensiones que no deben confundirse: clasificación funcional EDC (qué operación menciona), audiencia y relevancia BEI (qué evidencia aporta sobre el uso empresarial o transversal), y atribución geográfica (a qué mercado puede asignarse). Las estrellas constituyen una cuarta dimensión, independiente de las anteriores.
 
-## Dependencias y decisiones
+La decisión utiliza el título y texto originales (`marketsReviewOriginalText_`), no la traducción de presentación. No se debe inferir la audiencia por el nombre de la aplicación o el país. Una reseña puede tener varias asignaciones funcionales; los totales por bloque no son necesariamente aditivos. La ausencia de asignaciones funcionales se representa como Generalista.
 
-| Símbolo, hoja o propiedad | Productor | Consumidor | Pruebas | Decisión |
-| --- | --- | --- | --- | --- |
-| `MARKET_REVIEWS` | Captura Play/App Store, traducción, importación Android | Índice, geografía, comentarios, ranking, NPS, exportación y newsletter | `reviews.test.mjs`, `newsletter.test.mjs` | Activa. Clave `review_key`, original, traducciones, fecha y metadatos según `MARKETS_REVIEW_HEADERS` y extensiones |
-| `MARKET_REVIEW_GEOGRAPHY` | Inferencia y revisión administrativa | Atribución por paquete y huella, consultas, snapshots | `reviews.test.mjs` | Activa. Conservar regla, revisor y motivo según `MARKETS_ANDROID_GEO_HEADERS` |
-| `MARKET_REVIEW_INDEX`, índices sombra y cursor/estado | Worker y migración | Consultas, snapshots, supervisor, rollback | `review-publication.test.mjs`, `reviews.test.mjs`, `admin.test.mjs` | Activos. Conservar cabeceras, claves y rutas de recuperación |
-| `MARKETS_FUNCTIONAL_MASTER`, `MARKETS_FUNCTIONAL_TABS`, `taxonomy` y trigger `queueMarketsFunctionalCatalogEdit_` | Maestro y solicitud administrativa | `syncMarketsFunctionalCatalog_`, supervisor y estado operativo | `admin.test.mjs`, `review-publication.test.mjs` | Conservar mientras sea productor de las etiquetas visibles y del fallback |
-| `FUNCTIONAL_CATALOG` y `MARKETS_FUNCTIONAL_REVISION` | Sincronización del maestro | Bloques conocidos, heatmap, filtrado, etiquetas analíticas, compilación local, administración | `reviews.test.mjs`, `review-publication.test.mjs` | Activa. Clave `id`, columnas `block`, `function`, `description` |
-| `FUNCTIONAL_TRANSLATIONS`, `taxonomyTranslation`, `MARKETS_FUNCTIONAL_JOB` | Traducción funcional | Etiquetas ES/EN/TR, administración, alias de compilación local | `reviews.test.mjs`, `admin.test.mjs` | Activos. Clave `language` + `original`, valor `translated`. Separados de la traducción de reseñas |
-| `MARKETS_REVIEW_RULES`, `FUNCTIONAL_EQUIVALENCES`, reglas de bloque | Código y Configuración de negocio | Motor local sin biblioteca activa y diagnóstico administrativo | `reviews.test.mjs`, `admin.test.mjs` | Activos en compatibilidad. Equivalencias en consulta para el motor compartido. Clave `id`, valor `aliases` |
-| `MARKETS_FUNCTIONAL_MIGRATION`, respaldo y punteros snapshot | Preflight, worker, publicación | Activación v5, restauración y supervisor | `review-publication.test.mjs`, `admin.test.mjs` | Activos. Preservar hasta comprobar estado remoto, retención y paridad |
-| `RELEVANCE_RULES` | Configuración de negocio | Audiencia, índice, snapshots y caché de vistas afectadas | `review-audience.test.mjs`, `review-publication.test.mjs` | Aditiva. Clave `RULE_ID`, grupo `GROUP_KEY`, literal `PHRASE`, booleano `ENABLED` |
-| `CONTROL`, `APP_CATALOG` | Setup y administración | Capturas, cálculo, permisos, UI, alertas y salud | `config.test.mjs`, `sheets.test.mjs`, `admin.test.mjs` | Activas. Claves `PARAMETER` y `APP_KEY`. Política de Venezuela conservada |
-| `RATINGS`, `DASHBOARD_COMPETITION`, `DASHBOARD_TRENDS` | Captura y materialización | Dashboard, alertas e informes | `ratings.test.mjs`, `dashboard.test.mjs` | Activas. Contratos en `MARKETS_CONFIG.headers` |
-| `FETCH_LOG`, `RUN_LOG`, `USAGE_LOG`, `ALERT_LOG`, `ALERT_SUBSCRIPTIONS` | Procesos, telemetría, alertas y preferencias | Salud, administración y destinatarios | `sheets.test.mjs`, `health.test.mjs`, `usage.test.mjs`, `alerts.test.mjs` | Activas. Contratos en `MARKETS_CONFIG.headers` |
-| `ALERT_FEEDBACK`, `NEWSLETTER_INTERACTIONS` | Canales de interacción autenticados o firmados | Panel y reporting | `alerts.test.mjs`, `newsletter.test.mjs` | Activas. Mantener contratos de cabeceras versionados y minimización de datos |
-| `REVIEW_INDEX_BACKUP_*`, sombras en libros aislados, archivos históricos | Migración y mantenimiento | Verificación, consulta del índice activo, restauración | `review-publication.test.mjs`, `reviews.test.mjs` | Inventario remoto indeterminado. Inspeccionar punteros y planes de restauración antes de valorar archivo |
+## 2. Motor funcional EDC
 
-**NO VERIFICADO EN PRODUCCIÓN.** Este inventario describe contratos de código. La existencia, cabeceras físicas, filas, fechas, fórmulas, ACL, tamaños, triggers instalados y propiedades efectivas requieren comprobación autorizada. Ninguna hoja anterior tiene cero consumidores demostrados.
+`src/appsscript.json` declara la biblioteca `EDCCatalogClassifier`, versión **5**, con `developmentMode: false`. Declarar la dependencia no activa por sí mismo el motor. `marketsFunctionalEngine_` obtiene el motor publicado; `marketsReviewClassification_` conserva la ruta local basada en `FUNCTIONAL_CATALOG`, aliases y traducciones cuando no hay un motor EDC activo.
 
-### Biblioteca y etiquetas
+Con EDC activo, `classifyMarketsFunctionalBatch_` (`55_ReviewIndex.gs`) envía registros `{id, text}` a `classifyBatch`, con `caller: MarketPulse`, identificador de lote determinista, `requirePinnedRevisions: true` y `failOnRecordError: true`. Valida las cuatro revisiones fijadas (`revision`, `algorithmVersion`, `rulesRevision`, `translationsRevision`), cardinalidad, correspondencia de IDs, ausencia de errores y formato de asignaciones `NN.NN` o `NN.xx`. Elimina asignaciones duplicadas. Un error no equivale a una clasificación Generalista válida.
 
-El manifiesto fija Apps Script **v5** con `developmentMode: false`. [El repositorio funcional](https://github.com/felixdelbarrio/functional-classifier) se contrastó en `70d4747`. Su `classifyBatch` acepta hasta 3.000 registros únicos con texto original y devuelve `id`, `blockId`, `blockName`, `suboperationName` e `isOther` por asignación. Cero asignaciones es un resultado válido. El consumidor fija cuatro revisiones y rechaza cambios de revisión, cardinalidad, orden, errores o formato de ID inválido. La rama consultada y la política del runtime no acreditan el contenido de la versión publicada. El consumidor sigue escribiendo IDs, con nombres aportados por las hojas funcionales y los snapshots Drive.
+Las etiquetas devueltas se conservan en `FUNCTIONAL_LABELS_BY_REVISION` con columnas `revision_key`, `id`, `block_id`, `block_name`, `suboperation_name`. Las etiquetas de una revisión no se deben mezclar con las de otra. El esquema local del clasificador es 13. Los algoritmos internos y umbrales de la biblioteca no se especifican aquí: requieren revisar su propio código versionado.
 
-La retirada del maestro requiere persistir y validar primero etiquetas por revisión de catálogo, resolver IDs históricos sin llamadas al maestro y comparar comentarios, filtros, heatmap, brechas NPS y exportaciones en entornos con y sin catálogo. Mantén copia de solo lectura del catálogo anterior y de sus traducciones para restaurar vistas históricas. Antes de retirar jobs o triggers, comprueba puntero activo, migración completa, compatibilidad del respaldo y cobertura de etiquetas en una publicación de prueba.
+## 3. Audiencia y relevancia BEI
 
-## Configuración de negocio
+`57_ReviewAudience.gs` implementa un clasificador independiente del motor funcional (versión 2). El filtro `BEI` incluye relevancia `BUSINESS` o `TRANSVERSAL`; `BEI_ONLY` y `BEI_EXTENDED` se aceptan como aliases de compatibilidad con idéntico criterio. `ALL` no restringe por relevancia.
 
-- **Editable en este cambio.** Los grupos base ofrecen activación o desactivación y conservan sus regex y orden en código. Las frases nuevas son literales normalizados. El administrador elige el grupo y su estado, y puede editar ambas propiedades. El grupo selecciona el papel de la frase dentro del algoritmo, por ejemplo negación o contexto acompañado de acción y banca. Las condiciones compuestas, cláusulas, protecciones específicas de nómina, precedencias, evidencias y razones siguen en código. El límite es de 64 filas totales y 96 caracteres por frase, con entre dos y ocho palabras. Una hoja inexistente usa los criterios actuales. Una hoja presente vacía, incompleta o con filas inválidas da error. Las filas desactivadas se conservan.
-- **Operación existente.** En `CONTROL`, `RATING_LOOKBACK_DAYS` vale 30 inicialmente y admite de 1 a 365. `MONITOR_HEALTH_ENABLED` vale `true` y exige un booleano. Retención de registros (`MARKETS_LOG_RETENTION`) tiene editor existente con 1 a 3.650 días. Carpetas y supervisor conservan configuración y controles de propietario existentes. Intervalos, paginación y ventanas de materialización permanecen en sus contratos actuales.
-- **Contratos técnicos.** IDs de hojas, claves y revisiones, permisos, límites de consultas, reglas de publicación y NPS 1–3/4/5 siguen en código. El NPS se deriva de la valoración. `APP_CATALOG` mantiene configuración de ámbito y pesos. `enforceCatalogPolicies_` restaura `APP_NAME`, `APP_ID`, `PACKAGE_NAME`, `IS_BBVA` y `ENABLED` de tres filas BBVA de Venezuela. Conserva Android habilitado e iOS y Huawei deshabilitados según las semillas actuales. Cambiar esta política requiere evidencia comercial y comprobación de cobertura.
-- **Geografía.** Las palabras de redes de pago y contactos de soporte son los datos con potencial administración. Antes de exponerlos, acredita titularidad y exclusividad por país, duración de validez y estrategia para adjudicaciones antiguas. Mantén en código primera persona, negaciones, viajes, contradicciones, elegibilidad del escaparate, precedencia y resolución de ambigüedad. Un teléfono con prefijo local o una mención a CURP por sí solos no justifican una reasignación. No se alteraron reglas ni aprobaciones.
+| Campo | Valores | Interpretación |
+| --- | --- | --- |
+| `audience` | `BEI_CONFIRMED`, `RETAIL`, `MIXED`, `UNDETERMINED` | Evidencia sobre el tipo de uso del autor |
+| `relevance` | `BUSINESS`, `TRANSVERSAL`, `NONE`, `UNCERTAIN` | Determina inclusión en BEI |
+| `sharedOperation` | booleano | Evidencia de operativa transversal |
+| `reason`, `evidence` | motivo y señales | Trazabilidad de la decisión |
 
-## Activación y retorno
+La evidencia empresarial explícita tiene precedencia en relevancia, incluso si coexiste con evidencia retail (`MIXED` con `BUSINESS`). Una mezcla de cuentas sin evidencia empresarial suficiente no se incluye automáticamente. La evidencia retail sin evidencia empresarial produce `NONE`. Una incidencia operativa concreta, de acceso o rendimiento puede producir `TRANSVERSAL`; una mera mención bancaria sin contexto puede quedar `UNCERTAIN`. Las reglas consideran cláusulas, negaciones, cobro de salario frente a pago de nóminas, personal del banco y expresiones multilingües, incluidas las turcas. No constituyen una adjudicación humana ni garantizan precisión o recall.
 
-1. Con autorización separada, comprobar editor Apps Script, archivos remotos, biblioteca fijada, punteros y cabeceras. Hacer copia de la configuración y de los punteros antes de habilitar cambios de reglas.
-2. Validar la versión en un entorno de prueba con la hoja ausente, inicializada y con una regla desactivada. Comprobar idioma, autorización, mezcla retail/empresa, negativas, versiones de índice y vistas.
-3. El primer guardado crea cabecera y semillas en una escritura de valores, junto con el cambio solicitado. Si falla la creación o la escritura, inspeccionar la hoja antes de reintentar. Ediciones posteriores actualizan una sola fila bajo lock, con control de concurrencia.
-4. El supervisor puede refrescar índice y vistas en sus ciclos normales. Una nueva revisión conserva las asignaciones funcionales existentes para filas válidas. Las consultas recalculan solo la audiencia cuando falta una decisión compatible. Una publicación aborta si la revisión cambia mientras se construye. Filtrado BEI del NPS necesita una vista con la revisión correspondiente. NPS sin filtro y ranking conservan sus claves.
-5. Para revertir una regla, restaurar la fila con el editor. Para recuperar los criterios anteriores, reactivar grupos de base y desactivar frases agregadas. Ante reversión de código, conservar el catálogo y snapshots para diagnóstico y seguir el procedimiento de rollback del índice. Programar cualquier reindexado forzado o restauración de puntero de forma separada.
+### Configuración de relevancia
 
-## Archivos y verificación
+`RELEVANCE_RULES` permite gestionar reglas de audiencia sin modificar la taxonomía EDC. Cabeceras exactas: `RULE_ID`, `GROUP_KEY`, `PHRASE`, `ENABLED`. Máximo 64 filas de reglas. Si no existe la hoja, se usan las semillas del código. Las reglas base deben permanecer presentes y solo admiten cambio de estado; las adicionales son frases literales normalizadas, no expresiones regulares arbitrarias. Se validan identificadores, grupos, duplicados, formato y longitud (hasta 96 caracteres). La escritura comprueba el valor esperado para detectar cambios concurrentes. La revisión efectiva se incorpora a la versión de audiencia del índice; no debe confundirse con una revisión del motor EDC.
 
-La evidencia y la configuración de audiencia pasan de `52_ReviewInsights.gs` a `57_ReviewAudience.gs`. Publicación, traducción funcional y heatmap siguen en `52_ReviewInsights.gs`. No se encontró un script oficial que genere `dist.txt`. Para una revisión reproducible de los archivos Apps Script se puede concatenar `src/*.gs` en orden léxico con saltos entre archivos y ejecutar `node --check` sobre un archivo temporal con extensión `.js`. HtmlService y el manifiesto se mantienen como archivos separados.
+## 4. Persistencia e índice
 
-Pruebas locales con Node 24.1.0. La base pasó 217 pruebas. La prueba sintética de 3.000 clasificaciones con catálogo configurado verifica una sola lectura de rango por ejecución y cero escrituras de runtime. La configuración ausente requiere una búsqueda de hoja. No se midieron cuotas, latencia de Sheets ni tiempos de la biblioteca desplegada. Los límites interactivos y de lote se mantienen. Las pruebas existentes cubren publicación, snapshots, recuperación, permisos, geografía y consumidores de reseñas.
+`MARKET_REVIEWS` es la fuente; el índice es un derivado reconstruible. El contrato de `MARKET_REVIEW_INDEX` conserva las siete primeras columnas históricas y añade relevancia y evidencia:
 
-### Registro aditivo de etiquetas
+```text
+review_key, text_digest, classifier_version, topic_ids, audience, shared, reason, relevance, evidence
+```
 
-`FUNCTIONAL_LABELS_BY_REVISION` registra las etiquetas devueltas por la biblioteca antes de confirmar un lote del índice o su migración. La clave es la huella de las cuatro revisiones fijadas y el ID funcional. Las inserciones son idempotentes. Una etiqueta distinta para un ID de la misma revisión detiene el lote. Las revisiones anteriores se conservan.
+La clave y la huella del original permiten detectar cambios; la versión identifica las reglas aplicables. `marketsReviewClassification_`, `queryMarketsReviews_` y el trabajador de `55_ReviewIndex.gs` deben mantener coherencia. Una fila incompatible no debe reutilizarse como decisión vigente. La ruta interactiva limita la clasificación y evita reconstrucciones masivas: existen límites de 250 candidatos o fallos de índice según la ruta; las consultas grandes requieren publicación compatible. La paginación no debe alterar el universo filtrado.
 
-El heatmap y los temas de análisis pueden resolver etiquetas registradas para la revisión de su índice. El catálogo histórico y sus traducciones conservan prioridad para mantener los nombres y los idiomas publicados. El registro se crea con el primer lote que trae etiquetas. Los índices ya procesados contienen IDs y requieren comprobación de cobertura antes de retirar el maestro o su traducción. La prueba local verifica reintentos, conflictos y conservación de revisiones anteriores.
+## 5. Migración funcional y reversión
+
+Operaciones reservadas al propietario; no ejecutarlas como prueba sobre producción.
+
+1. `startMarketsFunctionalMigration()` comprueba preflight, revisiones y respaldo verificable; prepara índice sombra sin alterar las reseñas originales.
+2. El trabajador `index` ejecuta `advanceMarketsFunctionalMigration_()` por lotes; `advanceMarketsFunctionalMigration()` es la entrada manual autorizada. Mantiene checkpoints, valida resultados y contempla cambios de fuente. Una segunda pasada verifica claves, huellas, versiones y cardinalidad.
+3. El estado `ready` solicita publicación (`MARKETS_REVIEW_MANUAL:publish`); todavía no acredita activación. El publicador construye los snapshots con la sombra y publica conjuntamente el puntero y el motor/índice correspondiente.
+4. Confirmar finalización, motor, versión, índice y snapshots antes de dar por concluida la migración.
+5. `rollbackMarketsFunctionalMigration()` verifica el digest del respaldo y restaura el puntero anterior, reinicia el cursor y solicita publicación. No elimina las reseñas originales. Solo es posible mientras exista una migración activa reversible y no se hayan retirado las referencias anteriores.
+
+`rotateMarketsFunctionalV5Snapshot()` exige v5 activa y migración completa. `retireMarketsFunctionalV1References()` exige ambos punteros (actual y anterior) en v5 y un índice activo verificable; retira referencias de reversión anteriores. No equivale a borrar físicamente las hojas. Es una operación que reduce las opciones de rollback: requiere autorización específica y comprobación previa del respaldo.
+
+## 6. Geografía
+
+Distinguir escaparate observado, país atribuido y alcance de catálogo. La deduplicación se realiza por identidad de reseña y ficha/plataforma; no se debe contar una ficha compartida varias veces. Las reseñas no atribuibles conservan `UNKNOWN`. El total global no debe perderlas por ausencia de país.
+
+`55_ReviewIndex.gs` mantiene `MARKET_REVIEW_GEOGRAPHY` con `review_key`, `package_id`, `text_digest`, `country`, `rule_version`, `reviewed_at`, `reviewed_by`, `reason`. La atribución de Android compartido exige evidencia compatible con los mercados elegibles. Los conflictos, negaciones y menciones de terceros requieren tratamiento conservador. La evidencia automática y la aprobación manual no son equivalentes. Las huellas protegen frente a cambios del texto; las revocaciones neutralizan atribuciones sin borrar la fuente.
+
+Las operaciones `enableMarketsIteration23Geography()` y `applyMarketsSpainReviewApprovals()` son entradas específicas de mantenimiento histórico, no pasos obligatorios de cada despliegue. Antes de utilizarlas, verificar condiciones del código, backup, claves y huellas reales. La propiedad `MARKETS_GEO_SPAIN_CONFIRMATIONS` contiene las confirmaciones explícitas para la segunda operación. La atribución nunca debe modificar el escaparate original.
+
+## 7. Consultas, publicación y rendimiento
+
+`52_ReviewInsights.gs` concentra las consultas y agregaciones de reseñas (`getMarketsReviewAnalytics`, `getMarketsReviewNps`, `getMarketsReviewExport`); `54_Reviews.gs` implementa la consulta compartida. Los endpoints privados deben autenticar al usuario y validar filtros. Los filtros de alcance, audiencia, bloque y periodo deben conservar la misma semántica entre página, analítica y exportación.
+
+La publicación de reseñas usa snapshots Drive, esquema **15**, y fuentes analíticas compactas, esquema **1**. La compatibilidad depende de versiones, capacidades, cobertura temporal y scope exacto; no se debe sustituir un scope por otro. La caché rápida no es la fuente de verdad. Una publicación anterior compatible puede servirse como histórica (`stale`), identificando fecha y edad, mientras se solicita actualización. `MARKETS_REVIEW_STALE_MAX_SECONDS` tiene valor por defecto **172800 s (48 h)** y máximo **604800 s (7 días)**. Un cambio incompatible de contrato o revisión no se admite como stale. Las rutas con `strictFreshness` lo rechazan. La exportación debe mantener su requisito de frescura.
+
+El supervisor (`51_ReviewOperations.gs`) coordina indexación, traducción, geografía y publicación; conservar checkpoints, backoff, escrituras parciales válidas y límites de ejecución. Las nuevas vistas históricas deben reutilizar fuentes compactas y agregaciones compartidas; no añadir un recorrido completo de Sheets ni una llamada a la biblioteca por cada mes, bloque o usuario.
+
+## 8. NPS de reseñas
+
+Es un **proxy de NPS basado en estrellas**, no un NPS de encuesta. Promotoras: 5; neutras: 4; detractoras: 1–3. Fórmula: `100 × (promotoras − detractoras) / total de reseñas válidas`. Sin muestra válida, N/D; las diferencias se expresan en puntos. Los filtros de sentimiento de ejemplos o brechas no deben redefinir el denominador del NPS general.
+
+`CONTROL.REVIEW_NPS_ENABLED` gobierna cálculo, publicación y visualización; por defecto está habilitado. Cuando se desactiva, la analítica mensual dispone de capacidades de recuento por bloque en lugar de exigir capacidades NPS. La compatibilidad de snapshots comprueba el modo. Los conteos NPS tienen versiones propias y no deben depender innecesariamente de las traducciones de etiquetas funcionales; la revisión de audiencia sí importa cuando se aplica BEI. Las series por entidad y mes se agregan en `summarizeMarketsReviewNps_`. No confundir recuentos de reseñas textuales con volumen acumulado de valoraciones de tienda.
+
+## 9. Verificación y mantenimiento
+
+Antes de modificar reglas, contratos o biblioteca, comprobar:
+
+- Paridad entre índice, cálculo en vivo, filtros, agregaciones y exportación; casos retail, mixtos, transversales, negaciones y expresiones turcas.
+- Claves únicas, huellas, versiones, etiquetas y distribución de bloques; Generalista solo cuando corresponde.
+- Atribución geográfica conservadora, conservación del universo global y de aprobaciones manuales.
+- Migración interrumpida, reanudación, publicación fallida, rollback y ausencia de escrituras sobre la fuente.
+- NPS habilitado/deshabilitado, meses cerrados y en curso, ausencia de muestra, filtros y denominadores.
+- Rendimiento frío/caliente, p50/p95, filas leídas, llamadas externas, duración de publicación y precalentamiento, con los mismos filtros y datos representativos.
+
+Ejecutar `npm test` en el repositorio completo y revisar especialmente las pruebas de audiencia, reseñas, publicación, NPS, disponibilidad y webapp. Los resultados históricos de auditorías no acreditan el estado actual. Confirmar en producción, con autorización, versión desplegada, motor publicado, revisiones, estado del índice y snapshots antes de declarar una migración completada.
