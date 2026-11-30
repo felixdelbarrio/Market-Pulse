@@ -1,6 +1,6 @@
 /** Web app de lectura para el dashboard de ratings. */
 var MARKETS_WEB = Object.freeze({
-  version: '2026.11.30.96',
+  version: '2026.11.30.97',
   // Solo debe cambiar si cambia el formato serializado. Un cambio visual no
   // puede obligar al primer usuario a reconstruir la cache desde Sheets.
   cacheSchemaVersion: '2026.10.21.41',
@@ -918,7 +918,7 @@ function summarizeMarketsPerformance_(rows) {
     if (type !== 'PERFORMANCE') continue;
     const match = /^(RPC|CACHE|SHARED|UI|SERVER_CACHE|SERVER_SNAPSHOT|SERVER_SHEET) (\d{1,6}) (OK|ERROR|TIMEOUT)$/.exec(detail);
     const phases = typeof detail === 'string' && detail.startsWith('PHASES ') ? [...detail.matchAll(
-      /\b(readMs|classificationMs|aggregateMs|cacheMs|serializationMs|read|classified|returned|input|payloadCharacters)=(\d{1,9})\b/g)] : [];
+      /\b(readMs|classificationMs|aggregateMs|cacheMs|serializationMs|read|classified|returned|input|payloadCharacters|candidates|geographicCandidates|queryMs|sourceParts|readCells|rangeReads)=(\d{1,9})\b/g)] : [];
     if (!match && !phases.length) continue;
     const key = JSON.stringify([view, operation, version]);
     if (!samples.has(key)) samples.set(key, {

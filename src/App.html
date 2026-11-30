@@ -16,6 +16,7 @@
       "Deltas bloques funcionales":["Functional block changes","İşlev grubu değişimleri"],
       "Histórico hasta el mes seleccionado · rating consolidado y valoraciones por plataforma":["History up to the selected month · consolidated rating and ratings by platform","Seçilen aya kadarki geçmiş · konsolide puan ve platforma göre puanlar"],
       "Evolución mensual del rating y volumen de valoraciones":["Monthly rating trend and rating volume","Aylık puan seyri ve puanlama hacmi"],
+      "Clasificación pendiente":["Classification pending","Sınıflandırma bekleniyor"],
       "Cargando bloques y ejemplos":["Loading blocks and examples","Gruplar ve örnekler yükleniyor"],
       "Activar el cálculo, publicación y visualización del NPS de reseñas":["Enable review NPS calculation, publishing and display","Yorum NPS hesaplama, yayım ve görüntülemeyi etkinleştir"],
       "Cargando NPS de reseñas":["Loading review NPS","Yorum NPS'si yükleniyor"],
@@ -653,7 +654,7 @@
       return()=>{if(finished)return;finished=true;adminPanelsLoaded.add(panel);update(-1)};
     }
     function callServer(method,argument,snapshotOnly=false){
-      const started=performance.now(), view=state.view, operation=snapshotOnly?method+":prefetch":method;
+      const started=performance.now(), view=state.view, panel=method==="review:analytics"&&["heatmap","indicators","monthly"].includes(argument?.panel)?":"+argument.panel:"", operation=method+panel+(snapshotOnly?":prefetch":"");
       return new Promise((resolve,reject)=>{
         if(!window.google?.script?.run)return reject(new Error("El dashboard debe abrirse desde el despliegue de Apps Script."));
         activeRpc++;
@@ -670,7 +671,7 @@
             const timing=value?.timing;
             if(["cache","snapshot","sheet"].includes(timing?.source)&&Number.isFinite(timing.durationMs)){
               trackUsage("PERFORMANCE",view,operation,`SERVER_${timing.source.toUpperCase()} ${Math.round(timing.durationMs)} OK`);
-              const phases=["readMs","classificationMs","aggregateMs","cacheMs","serializationMs","read","classified","returned","input","payloadCharacters"];
+              const phases=["readMs","classificationMs","aggregateMs","cacheMs","serializationMs","read","classified","returned","input","payloadCharacters","candidates","geographicCandidates","queryMs","sourceParts","readCells","rangeReads"];
               const metrics=phases.filter(key=>Number.isFinite(timing[key])).map(key=>key+"="+Math.round(timing[key]));
               if(metrics.length)trackUsage("PERFORMANCE",view,operation,"PHASES "+metrics.join(" "));
             }
@@ -964,7 +965,7 @@
     function marketLinkAttributes(item,code){const store=D.config.storeLabels[item.platform]||"market",country=countryLabel(code||item.countryCode);return` href="${U.esc(item.storeUrl)}" target="_blank" rel="noopener noreferrer" title="Abrir ficha web de ${U.esc(store)} para ${U.esc(country)}" aria-label="Abrir ${U.esc(store)} web: ${U.esc(D.appName(item))}, ${U.esc(country)}, rating ${fmt(item.rating,2)}"`}
     let monthlyPulse;
     function monthlyReviewScope(analysisMonth){
-      return {...selection(),analysisMonth,audience:monthlyFilters.audience,
+      return {...selection(),analysisMonth,panel:"monthly",audience:monthlyFilters.audience,
         inferGeography:monthlyFilters.inferGeography,entity:state.evolutionApp,language:appLanguage,segment:""};
     }
     function renderMonthlyMatrix(period,trends){
@@ -1411,7 +1412,7 @@
       const sentiment=state.reviewSegments?.find(group=>group.stars.includes(row.rating))?.id.toLowerCase()||"";
       const author=U.esc(row.author||translate("Autor no disponible"));
       const link=row.url?`<a href="${U.esc(row.url)}" target="_blank" rel="noopener noreferrer">${author}</a>`:author;
-      const blocks=(row.blocks.length?row.blocks:["general"]).map(id=>topics[id]||(id==="general"?"Generalista":"")).filter(Boolean);
+      const blocks=(row.blocksPending?[]:row.blocks.length?row.blocks:["general"]).map(id=>topics[id]||(id==="general"?"Generalista":"")).filter(Boolean);
       return `<article class="review-card review-${sentiment}">
         <header class="review-card-head"><span class="review-stars" aria-label="${U.esc(translate("{rating} de 5 estrellas",{rating:row.rating}))}">${stars}</span>
           <div class="review-identity">${platformIcon?`<img src="${platformIcon}" alt="${U.esc(row.platform)}">`:""}${entityLogo(entity,country,row.platform)}
@@ -1420,13 +1421,12 @@
         ${row.title?`<h4 data-review-content>${U.esc(row.title)}</h4>`:""}<p data-review-content>${U.esc(row.text)}</p>
         ${row.translated?`<details><summary>Ver original</summary><p data-review-content>${U.esc(row.original)}</p></details>`:""}
         ${Number.isInteger(row.helpful)?`<small>${U.esc(translate("{count} personas han encontrado útil esta reseña",{count:integer(row.helpful)}))}</small>`:""}
-        <div class="review-blocks radar-filters">${row.attributionMethod?.startsWith("review_evidence_")?'<span class="filter-chip">Inferido</span>':""}${blocks.map(block=>`<span class="filter-chip">Bloque funcional · ${U.esc(block)}</span>`).join("")}</div>
+        <div class="review-blocks radar-filters">${row.attributionMethod?.startsWith("review_evidence_")?'<span class="filter-chip">Inferido</span>':""}${row.blocksPending?`<span class="filter-chip">${U.esc(translate("Clasificación pendiente"))}</span>`:blocks.map(block=>`<span class="filter-chip">Bloque funcional · ${U.esc(block)}</span>`).join("")}</div>
         ${row.reply?`<blockquote><strong>${U.esc(row.replyAuthor||entity)}</strong> ${row.replyDate?`<time datetime="${U.esc(row.replyDate)}">${U.esc(dateLabel(row.replyDate.slice(0,10)))}</time>`:""}<p>${U.esc(row.reply)}</p></blockquote>`:""}</article>`;
     }
-    const annualReviewRequest=(scope,entity=analyticsEntity,segment=heatmapSegment)=>({...scope,segment,entity,language:appLanguage});
-    // The server's annual summary ignores segment (all valid stars). Use the already
-    // materialized DETRACTOR heatmap scope as a stable transport, never the selected sentiment.
-    const annualIndicatorsRequest=scope=>annualReviewRequest(scope,analyticsEntity,"DETRACTOR");
+    const annualReviewRequest=(scope,entity=analyticsEntity,segment=heatmapSegment)=>({...scope,segment,entity,language:appLanguage,panel:"heatmap"});
+    // Separate cache/RPC identities; the annual KPIs always include all stars.
+    const annualIndicatorsRequest=scope=>({...annualReviewRequest(scope,analyticsEntity,"DETRACTOR"),panel:"indicators"});
     const annualNpsScope=scope=>({country:scope.country,year:scope.year,audience:scope.audience,inferGeography:scope.inferGeography});
     let pendingAnalyticsKey="",renderedAnalyticsKey="",annualRatingLoadedKey="";
     let heatmapRequest=0,heatmapLoading=false,pendingHeatmapKey="",renderedHeatmapKey="";
@@ -1504,7 +1504,7 @@
           apps.delete(defaultAnalyticsEntity);
           const options=[...(isAnnualCountry(scope.country)?["ALL"]:[]),defaultAnalyticsEntity,...[...apps].sort((a,b)=>a.localeCompare(b,locale()))];
           // An explicitly chosen app remains selectable while its rating history is recovering.
-          if(!options.includes(analyticsEntity)&&!ratingAvailable&&analyticsEntity!=="ALL")options.push(analyticsEntity);
+          if(!options.includes(analyticsEntity)&&(!ratingAvailable||indicatorEntities===null)&&analyticsEntity!=="ALL")options.push(analyticsEntity);
           if(!options.includes(analyticsEntity))return false;
           entityControl.innerHTML=options.map(name=>U.option(name,name===defaultAnalyticsEntity?"BBVA":annualEntityLabel(name),name===analyticsEntity)).join("");
           annualAppControl.refresh();return true;
@@ -1518,8 +1518,8 @@
             if(scope.country!=="UNKNOWN")annualYears=[...new Set(annualTrends.filter(row=>D.finite(row.ratingEom)).map(row=>row.month.slice(0,4)))].sort().reverse();
             renderAnnualChart(scope,dates,analyticsEntity);
             cancelReviewRetry($("annual-chart"));
-            if(indicatorEntities){
-              const valid=updateEntityOptions();
+            {
+              const valid=updateEntityOptions();annualAppControl.enable(Boolean(entityControl.options.length));
               if(!valid){analyticsEntity=defaultAnalyticsEntity;pendingAnalyticsKey="";return loadAnalytics(true)}
               if(indicatorData)refreshAnnualRatingMetrics(target,indicatorData.annual,scope)
             }
@@ -2987,7 +2987,7 @@
     };
     const reviewExportRow=(row,topics)=>[row.date,row.entities?.join(" · ")||row.app,row.platform,
       row.storefronts?.map(countryLabel).join(" · "),row.rating,row.author,row.title,row.text,row.translated?row.original:"",
-      (row.blocks.length?row.blocks:["general"]).map(id=>topics[id]||id).join(" · "),row.helpful,row.reply,row.url,
+      row.blocksPending?translate("Clasificación pendiente"):(row.blocks.length?row.blocks:["general"]).map(id=>topics[id]||id).join(" · "),row.helpful,row.reply,row.url,
       row.countries?.map(countryLabel).join(" · "),translate(reviewAttributionLabels[row.attributionMethod]||"No atribuible")];
     let reviewsReady=false, analyticsLoading=false, monthlyReviewsLoading=false;
     function setExportSheet(view,name,country,filters,header,rows,chart=false){
