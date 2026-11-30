@@ -29,10 +29,11 @@ function fixture() {
     safeJsonParse_:s=>{try{return JSON.parse(s)}catch{return null;}},trimString_:s=>String(s??'').trim(),errorToString_:String});
   for(const file of ['54_Reviews.gs','52_ReviewInsights.gs','51_ReviewOperations.gs'])vm.runInContext(reviewSource(file),api);
   const ss={getId:()=> 'ss',getSheetByName:name=>name==='MARKET_REVIEWS'?{getLastRow:()=>113751,getRange:()=>assert.fail('full sheet scan')}:null};
+  const liveQuery=api.queryMarketsReviews_, liveAudienceCatalog=api.marketsAudienceCatalog_;
   Object.assign(api,{openMarketsSpreadsheet_:()=>ss,currentMarketsUserEmail_:()=> 'reader@example.invalid',readAppCatalog_:()=>[],marketsReviewCatalogVersion_:()=> 'catalog',marketsAudienceCatalog_:()=>({revision:'aud'}),readMarketsReviewNpsEnabled_:()=>enabled,queryMarketsReviews_:()=>assert.fail('live full scan'),
     readMarketsWebCache_:(key,build)=>{if(cache.has(key))return cache.get(key);const result=build();if(result!==undefined)cache.set(key,result);return result;}});
   const versions=()=>api.marketsReviewVersions_(props.getProperties(),'catalog',undefined,'aud');
-  return {api,props,store,files,cache,ss,versions,reads:()=>reads,mode:value=>{enabled=value;},clock:value=>{now=Date.parse(value);},fail:value=>{fail=value;},manifest:key=>JSON.parse(store.get(key??SOURCE)||'null'),publish:(data=rows,start='2025-01-01',end=new Date(now).toISOString().slice(0,10))=>api.publishMarketsReviewSources_(props,data,topics,start,end,versions(),enabled,now+100000,()=>true)};
+  return {api,props,store,files,cache,ss,versions,liveQuery,liveAudienceCatalog,reads:()=>reads,mode:value=>{enabled=value;},clock:value=>{now=Date.parse(value);},fail:value=>{fail=value;},manifest:key=>JSON.parse(store.get(key??SOURCE)||'null'),publish:(data=rows,start='2025-01-01',end=new Date(now).toISOString().slice(0,10))=>api.publishMarketsReviewSources_(props,data,topics,start,end,versions(),enabled,now+100000,()=>true)};
 }
 const monthly = {country:'ES',analysisMonth:'2026-11',entity:'BBVA Empresas'};
 const annual = {country:'ES',year:'2026',entity:'BBVA Empresas',segment:'DETRACTOR'};
@@ -91,7 +92,7 @@ test('empty verified partition is real zero; absent partition and older unmateri
   const source=f.manifest();delete source.analyticsSources.partitions['TR:2026'];source.analyticsSources.complete=false;f.store.set(SOURCE,JSON.stringify(source));f.cache.clear();assert.equal(f.api.getMarketsReviewAnalytics({...monthly,country:'TR'}).reviewPending,true);
 });
 
-test('browser pending state keeps the loading line, backs off past two attempts, pauses hidden tabs and cancels after navigation',async()=>{
+test('browser pending state backs off, pauses hidden tabs, cancels after navigation and offers manual recovery after three retries',async()=>{
   const app=clientScript(fs.readFileSync(new URL('../src/App.html',import.meta.url),'utf8'));
   const predicates=app.slice(app.indexOf('    const isReviewPublicationPending='),app.indexOf('    // The mode and epoch'));
   const code=app.slice(app.indexOf('    const reviewRetryBudgets='),app.indexOf('    function renderReviewBalance('));
@@ -104,9 +105,9 @@ test('browser pending state keeps the loading line, backs off past two attempts,
   const fire=async ms=>{assert.equal(timers.size,1);const [id,timer]=timers.entries().next().value;assert.equal(timer.ms,ms);timers.delete(id);timer.fn();await Promise.resolve();await Promise.resolve()};
   sandbox.render();assert.equal(target.children.length,1);assert.match(target.children[0].innerHTML,/loading-state.*Cargando indicadores/);assert.doesNotMatch(target.children[0].innerHTML,/Reintentar/);
   await fire(30000);assert.equal(attempts,1);await fire(60000);assert.equal(attempts,2);
-  doc.visibilityState='hidden';await fire(120000);assert.equal(attempts,2);doc.visibilityState='visible';await fire(15000);assert.equal(attempts,3);
-  sandbox.activeRpc=2;await fire(120000);assert.equal(attempts,3);sandbox.activeRpc=0;await fire(15000);assert.equal(attempts,4);
-  current=false;await fire(120000);assert.equal(attempts,4);assert.equal(timers.size,0);
+  doc.visibilityState='hidden';await fire(120000);assert.equal(attempts,2);doc.visibilityState='visible';sandbox.activeRpc=2;await fire(15000);assert.equal(attempts,2);
+  sandbox.activeRpc=0;await fire(15000);assert.equal(attempts,3);assert.equal(timers.size,0);assert.equal(target.children[1].textContent,'Reintentar');
+  sandbox.render();current=false;await fire(30000);assert.equal(attempts,3);assert.equal(timers.size,0);
   current=true;sandbox.render({reviewPending:true,retryAfterMs:250000});assert.equal([...timers.values()][0].ms,250000);sandbox.cancel();assert.equal(timers.size,0);
   sandbox.render(new Error('Acceso no autorizado'));assert.equal(timers.size,0);assert.equal(target.children[0],'Acceso no autorizado');assert.equal(target.children[1].tag,'button');
   sandbox.fresh();assert.match(target.children[0].textContent,/Datos hasta.*2026-11-25/);
@@ -270,4 +271,83 @@ test('closed-year shards are reused only after exact verification; a late edit o
   assert.equal(f.publish(edited),true);assert.notEqual(f.manifest().files['source-ES-2025-0'],historic);assert.ok(f.files.has(historic));
   assert.equal(f.api.getMarketsReviewAnalytics({...annual,year:'2025'}).reviewPending,true,'2024 not yet covered');
   assert.equal(f.api.getMarketsReviewAnalytics(annual).annual.previousTotal,1);
+});
+
+
+test('annual indicators have a live path without functional classification; heatmap reads only its own year and sentiment',()=>{
+  const f=fixture(), calls=[];
+  f.api.marketsReviewTopics_=()=>topics;
+  f.api.queryMarketsReviews_=(_ss,scope,range)=>{
+    calls.push({scope,range});
+    if(scope.blockSummaryOnly) throw Object.assign(new Error('classification pending'),{code:'REVIEW_INDEX_PENDING'});
+    assert.equal(scope.deferFunctional,true);assert.equal(scope.deferBlocks,true);
+    return rows.filter(r=>r.countries.includes(scope.country)&&r.date>=range.start&&r.date<=range.end);
+  };
+  const h=f.api.getMarketsReviewAnalytics({...annual,panel:'heatmap'});
+  assert.equal(h.reviewPending,true);assert.equal(h.pendingReason,'classification');
+  assert.equal(calls[0].range.start,'2026-01-01');assert.equal(calls[0].scope.segment,'DETRACTOR');
+  const a=f.api.getMarketsReviewAnalytics({...annual,panel:'indicators'});
+  assert.equal(a.annual.total,5);assert.equal(a.annual.previousTotal,1);assert.equal(a.annual.topHelpful[0].key,'nov3');
+  assert.equal(calls[1].range.start,'2025-01-01');assert.equal(calls[1].scope.segment,undefined);
+  assert.equal(a.timing.source,'sheet');assert.equal(a.timing.input,7);
+  assert.equal(f.api.getMarketsReviewAnalytics({...annual,panel:'heatmap'},true),null);
+  assert.equal(calls.length,2);
+  assert.throws(()=>f.api.getMarketsReviewAnalytics({...annual,panel:'heatmap',strictFreshness:true}),/se está publicando/);
+  assert.equal(calls.length,2);
+});
+
+test('heatmap can consume a complete current-year partition without the previous-year partition',()=>{
+  const f=fixture();f.publish();const manifest=f.manifest();delete manifest.analyticsSources.partitions['ES:2025'];manifest.analyticsSources.complete=false;f.store.set(SOURCE,JSON.stringify(manifest));
+  const h=f.api.getMarketsReviewAnalytics({...annual,panel:'heatmap'});
+  assert.equal(h.reviewPending,undefined);assert.equal(h.annual,null);assert.equal(h.total,2);assert.equal(h.timing.sourceParts,1);
+  assert.equal(h.entities.find(row=>row.label==='BBVA Empresas').counts['03'],2);
+});
+
+test('BEI comments reuse verified country-year records with exact application, period, sentiment and translated text',()=>{
+  const f=fixture(), listing={country:'TR',app:'GEMA',entity:'BBVA Empresas'};
+  f.publish([mk('included','2026-11-04',1,'TR',{listings:[listing],translations:{en:'Business review'}}),
+    mk('retail','2026-11-05',1,'TR',{listings:[listing],relevance:'NONE'}),mk('promoter','2026-11-06',5,'TR',{listings:[listing]}),
+    mk('old','2026-10-06',1,'TR',{listings:[listing]}),mk('peer','2026-11-07',1,'TR',{listings:[{country:'TR',app:'Peer',entity:'Peer'}],entities:['Peer']})]);
+  const data=f.api.getMarketsReviewPage({country:'TR',app:'BBVA Empresas',audience:'BEI',segment:'DETRACTOR',language:'en',start:'2026-11-01'});
+  assert.equal(data.total,1);assert.deepEqual(plain(data.counts),{TR:1});assert.equal(data.rows[0].text,'Business review');
+  assert.equal(data.rows[0].key,'included');assert.equal(data.rows[0].app,'GEMA');assert.equal(data.timing.cacheSource,'analytic-source');
+});
+
+test('live BEI page on 134155 stored reviews uses original evidence and returns exact scoped counts when the classifier is unavailable',()=>{
+  const f=fixture(), reads=[], apps=[{appKey:'tr',platform:'iOS',appId:'123',countryCode:'TR',appName:'GEMA',isBbva:true},
+    {appKey:'es',platform:'iOS',appId:'456',countryCode:'ES',appName:'GEMA',isBbva:true}];
+  const mkRow=(i,app,date,text,rating=1)=>['k'+i,app.appKey,app.countryCode,'iOS',app.appId,String(i),date,rating,'','',text,'','','',date,JSON.stringify({helpful:i===1?8:0,author:'Autora'})];
+  const live=Array.from({length:134155},(_,i)=>i<40?mkRow(i,apps[0],'2026-11-04','Şirket hesabım açılmıyor'):
+    i<50?mkRow(i,apps[0],'2026-11-04','Maaş müşterisiyim'):mkRow(i,apps[1],'2024-10-01','Historica'));
+  const sheet={getLastRow:()=>live.length+1,getLastColumn:()=>16,getRange:(start,col,count=1,width=1)=>({getValues:()=>{
+    reads.push([start,col,count,width]);return live.slice(start-2,start-2+count).map(row=>row.slice(col-1,col-1+width));}})};
+  f.ss.getSheetByName=name=>name==='MARKET_REVIEWS'?sheet:null;
+  Object.assign(f.api,{queryMarketsReviews_:f.liveQuery,marketsAudienceCatalog_:f.liveAudienceCatalog,marketsReviewSheet_:()=>sheet,marketsReviewWidth_:()=>16,
+    readAppCatalog_:()=>apps,marketsReviewClassification_:()=>{throw Error('classifier unavailable')},marketsReviewTopics_:()=>{throw Error('labels unavailable')}});
+  const page=f.api.getMarketsReviewPage({country:'TR',app:'BBVA Empresas',audience:'BEI',start:'2026-11-01'});
+  assert.equal(page.total,40);assert.equal(page.rows.length,25);assert.deepEqual(plain(page.counts),{TR:40});assert.ok(page.rows.every(r=>r.blocksPending&&r.blocks.length===0));
+  assert.equal(reads[0][2],134155);assert.equal(reads[0][3],8);assert.ok(reads.slice(1).every(([, , count])=>count<=50));
+  assert.equal(page.timing.candidates,50);assert.ok(page.timing.readCells<134155*9);assert.equal(page.timing.source,'sheet');
+  const next=f.api.getMarketsReviewPage({country:'TR',app:'BBVA Empresas',audience:'BEI',start:'2026-11-01',page:1});
+  assert.equal(next.total,40);assert.equal(next.rows.length,15);assert.equal(new Set([...page.rows,...next.rows].map(r=>r.key)).size,40);
+});
+
+test('cold monthly panel remains territorial, bounded, and caches the result only after classification succeeds',()=>{
+  const f=fixture(),calls=[];let classified=false;
+  f.api.marketsReviewTopics_=()=>topics;
+  const trRows=[mk('business','2026-11-04',1,'TR'),mk('retail','2026-11-05',5,'TR',{relevance:'NONE'}),mk('historic','2026-10-04',1,'TR'),mk('foreign','2026-11-04',1,'ES')];
+  f.api.queryMarketsReviews_=(_ss,scope,range)=>{
+    calls.push({scope,range});assert.equal(scope.country,'TR');assert.equal(scope.panelLive,true);assert.equal(scope.interactive,true);
+    assert.ok(scope.deadline>f.api.Date.now());assert.equal(scope.audience,'BEI');assert.equal(scope.inferGeography,'NO');
+    assert.equal(range.start,'2026-11-01');assert.equal(range.end,'2026-11-25');
+    if(!classified)throw Object.assign(new Error('classification pending'),{code:'REVIEW_INDEX_PENDING'});
+    return trRows.filter(r=>r.countries.includes(scope.country)&&r.relevance==='BUSINESS'&&r.date>=range.start&&r.date<=range.end);
+  };
+  const scope={...monthly,country:'TR',panel:'monthly',audience:'BEI',inferGeography:'NO'};
+  assert.equal(f.api.getMarketsReviewAnalytics(scope,true),null);assert.equal(calls.length,0);
+  assert.equal(f.api.getMarketsReviewAnalytics({...scope,country:'ALL'}).reviewPending,true);
+  assert.throws(()=>f.api.getMarketsReviewAnalytics({...scope,strictFreshness:true}),/se está publicando/);assert.equal(calls.length,0);
+  const pending=f.api.getMarketsReviewAnalytics(scope);assert.equal(pending.reviewPending,true);assert.equal(pending.pendingReason,'classification');assert.equal(pending.recentTotal,undefined);assert.ok(pending.retryAfterMs>=30000);assert.equal(calls.length,1);
+  classified=true;const data=f.api.getMarketsReviewAnalytics(scope);assert.equal(data.recentTotal,1);assert.equal(data.deltas[0].total,1);assert.equal(data.examples[0].review.key,'business');assert.equal(data.timing.source,'sheet');assert.equal(calls.length,2);
+  assert.equal(f.api.getMarketsReviewAnalytics(scope).recentTotal,1);assert.equal(calls.length,2);
 });

@@ -93,7 +93,7 @@ test('Publicacion OFF omite scopes NPS y ranking, mantiene pages y featured; ON 
   assertAllStars();const offCount=captured.manifest.count;assert.equal(e.sandbox.publishMarketsReviewSnapshot_().complete,true);e.setting(true);e.sandbox.summarizeMarketsReviewNps_=original;delete e.prop.MARKETS_REVIEW_REQUESTED_SCOPES;assert.equal(e.sandbox.publishMarketsReviewSnapshot_().complete,true);assert.ok(captured.manifest.count>offCount);assert.ok(Object.keys(captured.values).some(k=>k.startsWith('nps:')));assert.ok(Object.keys(captured.values).some(k=>k.startsWith('ranking:')));assertAllStars();
 });
 test('Charts mensual OFF no contiene NPS; grafico de recuentos usa solo promotores y detractores',()=>{
-  const ui={esc:value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;'),empty:()=>''};const w={MarketsUI:ui,MarketsDomain:{finite:Number.isFinite}};const c=vm.createContext({window:w});vm.runInContext(fs.readFileSync(path.join(dir,'Charts.html'),'utf8').replace(/^<script>\s*|\s*<\/script>\s*$/g,''),c);
+  const ui={esc:value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;'),empty:()=>''};const w={MarketsUI:ui,MarketsDomain:{finite:Number.isFinite,config:{storeLabels:{iOS:"App Store"}}}};const c=vm.createContext({window:w});vm.runInContext(fs.readFileSync(path.join(dir,'Charts.html'),'utf8').replace(/^<script>\s*|\s*<\/script>\s*$/g,''),c);
   const model={periods:['2026-11'],rows:[{country:'ES',cells:[{rating:4.6,platforms:[{platform:'iOS',value:1}],nps:50}]}]};const opts={format:String,integer:String,compactInteger:String,monthLabel:String,signed:String,npsReady:true};assert.match(w.MarketsCharts.monthlyMatrix(model,opts),/monthly-nps/);assert.doesNotMatch(w.MarketsCharts.monthlyMatrix(model,{...opts,reviewNpsEnabled:false}),/monthly-nps|NPS/);const html=w.MarketsCharts.reviewBlockCounts([{label:'Pagos',promoters:2,detractors:3,neutral:1,total:6}],String,String);assert.match(html,/gap-positive/);assert.match(html,/gap-negative/);assert.doesNotMatch(html,/gap-neutral|count-neutral|Neutros/);assert.match(html,/Promotores: 2/);assert.doesNotMatch(html,/\bNPS\b|\bpp\b/);
 });
 test('Guardado administrativo migra la fila ausente y respeta compare-and-set',()=>{
@@ -181,14 +181,14 @@ test('Tabla, gráfico, ejemplos, detalle y Excel mensuales usan todas las reseñ
   const headers=[],notes=[],cohorts=[],requests=[],charts=[];
   const node=()=>({classList:{add(){},remove(){},toggle(){}},setAttribute(){},replaceChildren(){},append(item){if(item.innerHTML?.startsWith('<table'))headers.push(item.innerHTML);if(item.textContent)notes.push(item.textContent)},insertAdjacentHTML(){},querySelectorAll(){return this.innerHTML?.startsWith('<table')?[node()]:[]}});
   const nodes=new Map(),$=id=>{assert.notEqual(id,'monthly-review-segment','El selector eliminado no puede consultarse');if(!nodes.has(id))nodes.set(id,node());return nodes.get(id)};
-  const scope={country:'ES',platform:'ALL',analysisMonth:'2026-11',audience:'BEI_ONLY',inferGeography:'NO',entity:'BBVA Empresas',language:'es',segment:''};
+  const scope={country:'ES',platform:'ALL',analysisMonth:'2026-11',panel:'monthly',audience:'BEI_ONLY',inferGeography:'NO',entity:'BBVA Empresas',language:'es',segment:''};
   const deltas=[{id:'03',label:'Pagos',weight:50,total:4,assignedGeography:2,detractors:2,promoters:1,neutral:1,balance:-25,gap:-10}];
   const sheets={evolution:new Map()},data={window:{start:'2026-06-01',end:'2026-11-25',recent:'2026-11-01'},deltas,recentTotal:8,baseline:null,examples:[{review:{key:'promoter',rating:5}}],topics:{}};
   const sandbox={reviewNpsEnabled:true,monthlyReviewKey:'',monthlyBalanceKey:JSON.stringify(scope),monthlyReviewsLoading:false,monthlyReviewLoadedAt:0,reviewResponseTtl:120000,monthlyRequest:0,
     performance:{now:()=>0},reviewDates:()=>({end:'2026-11-25'}),selection:()=>({country:'ES',platform:'ALL'}),monthlyFilters:{audience:'BEI_ONLY',inferGeography:'NO'},state:{evolutionApp:'BBVA Empresas'},appLanguage:'es',
     $,exportSheets:sheets,hasReviewResponse:(_method,request)=>{assert.deepEqual(clone(request),scope);return true},fetchReviewData:async(method,request)=>{requests.push([method,clone(request)]);return data},
     fmt:String,integer:String,signed:String,dateLabel:String,translate:(s,values={})=>s.replace(/\{([^}]+)\}/g,(_match,key)=>values[key]),reviewFilterLabel:(key,value)=>key==='segment'&&!value?'Todas las reseñas':value,appendReviewCohort:(_target,_label,request)=>cohorts.push(clone(request)),appendReviewFreshness(){},exportDates:()=>[],reviewExportHeader:['Clave'],reviewExportRow:row=>[row.key],renderReviewCard:row=>row.key,trackReady(){},
-    document:{createElement:()=>node()},U:{esc:String,empty:(title,body)=>title+' '+body,loading:()=>''},C:{reviewGaps:rows=>{charts.push(['ON',clone(rows)]);return ''},reviewBlockCounts:rows=>{charts.push(['OFF',clone(rows)]);return ''}},setExportSheet:(view,name,_country,filters,header,rows)=>sheets[view].set(name,{filters:clone(filters),header:clone(header),rows:clone(rows)}),renderReviewRetry:(_target,error)=>{throw error},cancelReviewRetry(){}};
+    document:{createElement:()=>node()},U:{esc:String,empty:(title,body)=>title+' '+body,loading:()=>''},C:{reviewGaps:rows=>{charts.push(['ON',clone(rows)]);return ''},reviewBlockCounts:rows=>{charts.push(['OFF',clone(rows)]);return ''}},setExportSheet:(view,name,_country,filters,header,rows)=>sheets[view].set(name,{filters:clone(filters),header:clone(header),rows:clone(rows)}),isReviewPublicationPending:error=>{throw error},isTransientReadError:error=>{throw error},renderReviewRetry:(_target,error)=>{throw error},cancelReviewRetry(){}};
   vm.runInNewContext(app.slice(e,f)+app.slice(a,b)+app.slice(c,d),sandbox);
   for(const enabled of [true,false]){
     sandbox.reviewNpsEnabled=enabled;sandbox.monthlyReviewKey='';sandbox.monthlyBalanceKey=JSON.stringify(scope);
@@ -230,7 +230,7 @@ test('Prefetch mensual y carga interactiva comparten ámbito sin sentimiento; An
     const monthly=calls.find(([method,scope])=>method==='review:analytics'&&scope.analysisMonth);
     const interactive=clone(sandbox.monthlyReviewScope('2026-11'));
     assert.deepEqual(monthly,['review:analytics',interactive,true]);
-    assert.deepEqual(interactive,{country:'MX',platform:'ALL',segment:'',analysisMonth:'2026-11',audience:'BEI',inferGeography:'NO',entity:'BBVA Empresas',language:'tr'});
+    assert.deepEqual(interactive,{country:'MX',platform:'ALL',segment:'',analysisMonth:'2026-11',audience:'BEI',inferGeography:'NO',entity:'BBVA Empresas',language:'tr',panel:'monthly'});
     assert.equal(calls.find(([method])=>method==='review:page')[1].segment,'PROMOTER');
     assert.equal(calls.find(([method,scope])=>method==='review:analytics'&&scope.year)[1].segment,'DETRACTOR');
     assert.equal(calls.some(([method])=>method==='review:nps'),enabled);

@@ -703,7 +703,10 @@ function runMarketsAuxiliaryTask_(properties, task) {
   } catch (error) {
     publishStatus('ERROR', errorToString_(error).slice(0, 180));
     const failures = (task.retry?.failures || 0) + 1;
-    const next = Date.now() + (failures >= 3 ? 6 * 60 : 5 * Math.pow(2, failures - 1)) * 60000;
+    // Un índice que el publicador acaba de señalar para reparación no debe
+    // quedar seis horas en backoff. Los demás errores mantienen su política.
+    const next = Date.now() + (task.id === 'publish' && error.code === 'REVIEW_INDEX_PENDING'
+      ? 5 : failures >= 3 ? 6 * 60 : 5 * Math.pow(2, failures - 1)) * 60000;
     properties.setProperty(retryKey, JSON.stringify({ failures: failures >= 3 ? 0 : failures, next,
       error: errorToString_(error).slice(0, 180) }));
     return false;

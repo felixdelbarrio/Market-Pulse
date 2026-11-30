@@ -30,16 +30,36 @@
       return boards?`<div class="rating-comparison-grid">${boards}</div>`:ui.empty("Sin ratings comparables","Prueba otro mercado o plataforma.");
     }
     function monthlyMatrix(model,options){
-      const ui=window.MarketsUI,finite=window.MarketsDomain.finite;
+      const ui=window.MarketsUI,{finite,config}=window.MarketsDomain,translate=options.translate||String;
       if(!model?.periods?.length||!model?.rows?.length)return ui.empty("Sin cierres mensuales","Aún no hay histórico suficiente para esta selección.");
-      const header=model.periods.map((month,index)=>`<th scope="col" class="${index===model.periods.length-1?"latest":""}"><span>${ui.esc(options.monthLabel(month))}</span>${index===model.periods.length-1?'<small><i></i>Actual</small>':""}</th>`).join("");
+      const header=model.periods.map((month,index)=>{
+        const latest=index===model.periods.length-1;
+        const status=month===options.currentMonth?translate("En curso"):translate("Cierre seleccionado");
+        return `<th scope="col" class="${latest?"latest":""}"><span>${ui.esc(options.monthLabel(month))}</span>${latest?`<small><i></i>${ui.esc(status)}</small>`:""}</th>`;
+      }).join("");
       const nps=cell=>{
         if(options.reviewNpsEnabled===false)return "";
         if(!options.npsReady)return '<div class="monthly-nps"><span>NPS</span><span aria-label="Cargando NPS">…</span></div>';
         const delta=finite(cell.npsDelta)&&Math.abs(cell.npsDelta)>=.05;
         return `<div class="monthly-nps"${cell.npsSample?` title="${ui.esc(cell.npsSample)}"`:""}><span>NPS</span><strong>${finite(cell.nps)?options.format(cell.nps,1):"N/D"}</strong>${delta?`<em class="${cell.npsDelta>0?"delta-up":"delta-down"}">${ui.esc(options.signed(cell.npsDelta,1))} pp</em>`:""}</div>`;
       };
-      const body=model.rows.map(row=>`${options.showScopes?`<tr class="monthly-scope"><th scope="rowgroup" colspan="${model.periods.length}">${ui.esc(row.country)}</th></tr>`:""}<tr>${row.cells.map((cell,index)=>{const hasDelta=finite(cell.delta)&&Math.abs(cell.delta)>=.005,tone=cell.delta>0?"delta-up":"delta-down";const reviews=cell.platforms.map(item=>{const detail=item.unavailable?"N/D: Google Play no permite desagregar esta ficha por geografía.":`${options.integer(item.value)} reseñas`;return`<span class="monthly-review${item.unavailable?" unavailable":""}" title="${ui.esc(detail)}"><span>${ui.esc(item.platform)}</span><b>${item.unavailable?"N/D":options.compactInteger(item.value)}</b></span>`}).join("");return`<td class="${index===row.cells.length-1?"latest":""}"><div class="monthly-rating"><strong>${options.format(cell.rating,2)}</strong>${hasDelta?`<em class="${tone}">${ui.esc(options.signed(cell.delta))}</em>`:""}</div><div class="monthly-reviews">${reviews}</div>${nps(cell)}</td>`}).join("")}</tr>`).join("");
+      const marketHeader=`<div class="monthly-review monthly-review-heading" aria-hidden="true"><span>${ui.esc(translate("Market"))}</span><span>${ui.esc(translate("Rating"))}</span><span title="${ui.esc(translate("Valoraciones"))}">${ui.esc(translate("Val."))}</span></div>`;
+      const marketRow=item=>{
+        const store=config.storeLabels[item.platform]||item.platform;
+        const rating=finite(item.rating)?options.format(item.rating,2):"—";
+        const count=item.unavailable?"N/D":finite(item.value)?options.compactInteger(item.value):"—";
+        const ratingDetail=`${store} · ${translate("Rating")}: ${finite(item.rating)?rating:translate("Sin dato")}`;
+        const countDetail=item.unavailable?`${store} · ${translate("Volumen compartido sin desglose por geografía")}`:
+          `${store} · ${translate("Valoraciones")}: ${finite(item.value)?options.integer(item.value):translate("Sin dato")}`;
+        return `<div class="monthly-review"><span class="monthly-review-store" title="${ui.esc(store)}">${ui.esc(item.platform)}</span><b class="monthly-review-rating${finite(item.rating)?"":" unavailable"}" title="${ui.esc(ratingDetail)}" aria-label="${ui.esc(ratingDetail)}">${ui.esc(rating)}</b><span class="monthly-review-count${item.unavailable||!finite(item.value)?" unavailable":""}" title="${ui.esc(countDetail)}" aria-label="${ui.esc(countDetail)}">${ui.esc(count)}</span></div>`;
+      };
+      const body=model.rows.map(row=>{
+        const cells=row.cells.map((cell,index)=>{
+          const hasDelta=finite(cell.delta)&&Math.abs(cell.delta)>=.005,tone=cell.delta>0?"delta-up":"delta-down";
+          return `<td class="${index===row.cells.length-1?"latest":""}"><div class="monthly-rating"><strong>${options.format(cell.rating,2)}</strong>${hasDelta?`<em class="${tone}">${ui.esc(options.signed(cell.delta))}</em>`:""}</div><div class="monthly-reviews">${marketHeader}${cell.platforms.map(marketRow).join("")}</div>${nps(cell)}</td>`;
+        }).join("");
+        return `${options.showScopes?`<tr class="monthly-scope"><th scope="rowgroup" colspan="${model.periods.length}">${ui.esc(row.country)}</th></tr>`:""}<tr>${cells}</tr>`;
+      }).join("");
       return`<div class="monthly-matrix-scroll"><table class="monthly-matrix"><caption>${ui.esc(options.reviewNpsEnabled===false?"Evolución mensual del rating y volumen de valoraciones":"Evolución mensual del rating, volumen de valoraciones y NPS de reseñas")}</caption><thead><tr>${header}</tr></thead><tbody>${body}</tbody></table></div>`;
     }
     function newReviewImpact(model,options){

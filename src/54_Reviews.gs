@@ -460,7 +460,7 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
   if (lastRow < 2) return paging ? paginateMarketsReviews_([], paging, window) : [];
   marketsReviewSheet_(ss);
   const topic = /^(?:\d{2})(?:\.(?:\d{2}|xx))?$/.test(filters.topic) ? filters.topic : "";
-  const classification = filters.classificationOverride || (((window && !filters.deferBlocks) || filters.includeTopics || filters.audience || topic)
+  const classification = filters.deferFunctional ? null : filters.classificationOverride || (((window && !filters.deferBlocks) || filters.includeTopics || filters.audience || topic)
     ? marketsReviewClassification_(ss) : null);
   const rules = classification?.rules;
   const audienceRules = filters.includeAudience || filters.audience
@@ -476,25 +476,28 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
     iosListings.set(key, iosListings.has(key) ? null : app);
   }
   const readStarted = Date.now();
+  const budget = () => {
+    if (filters.deadline && Date.now() >= filters.deadline) throw Object.assign(
+      new Error('La consulta requiere una vista publicada. Reintenta en unos minutos.'), { code: 'REVIEW_READ_BUDGET' });
+  };
+  budget();
   const width = marketsReviewWidth_(sheet);
+  const rangeOptions = filters.deadline ? { maxRanges: 12, beforeRead: budget, timing: filters.timing } : undefined;
   const indexOnly = !filters.fullRead && !paging?.fullRead;
   const search = normalizeReviewEvidence_(String(filters.search || "").slice(0, 200));
   const approvedGeo = filters.inferGeography !== 'NO' && typeof readMarketsAndroidGeography_ === 'function'
     ? readMarketsAndroidGeography_(ss) : new Map();
   const filterText = Boolean(search || filters.audience || filters.topic);
-  const indexWidth = MARKETS_REVIEW_HEADERS.indexOf(filterText ? 'original' : 'rating') + 1;
+  // Primero resolver identidad, fecha, aplicación y país con columnas estrechas.
+  // Sólo las candidatas de una consulta territorial necesitan título y texto.
+  const scopedEvidence = indexOnly && filterText && filters.country !== 'ALL';
+  const indexWidth = MARKETS_REVIEW_HEADERS.indexOf(filterText && !scopedEvidence ? 'original' : 'rating') + 1;
   const stored = sheet.getRange(2, 1, lastRow - 1, indexOnly ? indexWidth : width).getValues();
+  if (filters.timing) { filters.timing.readCells = (lastRow - 1) * (indexOnly ? indexWidth : width); filters.timing.rangeReads = 1; }
   if (indexOnly && filters.sort === 'HELPFUL' && width > 15) {
     const metadata = sheet.getRange(2, 16, lastRow - 1, 1).getValues();
     stored.forEach((row, index) => { row[15] = metadata[index][0]; });
-  }
-  if (indexOnly && approvedGeo.size) {
-    const geographicRows = stored.flatMap((row, offset) => approvedGeo.get(row[0])?.country
-      ? [{ row, rowNumber: offset + 2 }] : []);
-    if (geographicRows.length && !hydrateMarketsReviewPage_(sheet, width, geographicRows)) {
-      return queryMarketsReviews_(ss, { ...filters, fullRead: true }, window, includeTranslations, apps, paging && { ...paging, fullRead: true });
-    }
-    for (const { row, rowNumber } of geographicRows) stored[rowNumber - 2] = row;
+    if (filters.timing) { filters.timing.readCells += lastRow - 1; filters.timing.rangeReads++; }
   }
   let readMs = Date.now() - readStarted;
   const byPackage = new Map();
@@ -505,7 +508,8 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
   const derived = Boolean(classification?.version) && (filters.migrationIndex ? marketsFunctionalIndexSheet_(ss, filters.migrationIndex)
     : typeof marketsReviewIndexSheet_ === 'function' && marketsReviewIndexSheet_(ss));
   const derivedCount = derived ? Math.max(0, Math.min(stored.length, derived.getLastRow() - 1)) : 0;
-  const derivedRows = derivedCount ? derived.getRange(2, 1, derivedCount, derived.getLastColumn()).getValues() : [];
+  // Leer el índice después de reducir las candidatas por ámbito.
+  const derivedRows = new Map();
   let classified = 0, classificationMs = 0;
   const started = Date.now();
   const identities = new Map();
@@ -528,27 +532,52 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
   const localDate = typeof Intl === 'object' && new Intl.DateTimeFormat('sv-SE', {
     timeZone: MARKETS_CONFIG.timeZone, year: 'numeric', month: '2-digit', day: '2-digit'
   });
-  let candidates = Array.from(identities.values())
-    .flatMap(({ row, rowNumber, markets, key, matches }) => {
-      if (filters.reviewKey && !matches) return [];
-      if (filters.platform !== 'ALL' && row[3] !== filters.platform) return [];
-      if (!Number.isInteger(row[7]) || row[7] < 1 || row[7] > 5) return [];
-      const date = row[6] instanceof Date
-        ? (Number.isFinite(row[6].getTime()) ? (localDate ? localDate.format(row[6]) : webDateKey_(row[6])) : '')
-        : String(row[6]).slice(0, 10);
-      if (window && ((filters.start && date < filters.start) || (filters.end && date > filters.end) || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date < window.start || date > window.end)) return [];
-      if (window && filters.rating !== undefined && filters.rating !== '' && row[7] !== Number(filters.rating)) return [];
-      if (segment && (typeof row[7] !== 'number' || !segment.stars.includes(row[7]))) return [];
-      const android = row[3] === 'Android';
-      if (filters.period && !date.startsWith(filters.period)) return [];
-      if (filters.maxRating && row[7] > filters.maxRating) return [];
-      const storefronts = [...new Set(markets.split(',').map(code => code.trim()).filter(code => /^[A-Z]{2}$/.test(code)))].sort();
+  const dateOf = row => row[6] instanceof Date
+    ? (Number.isFinite(row[6].getTime()) ? (localDate ? localDate.format(row[6]) : webDateKey_(row[6])) : '')
+    : String(row[6]).slice(0, 10);
+  const eligibleIdentities = [...identities.values()].filter(({ row, matches }, i) => {
+    if (i % 512 === 0) budget();
+    if (filters.reviewKey && !matches) return false;
+    if (filters.platform !== 'ALL' && row[3] !== filters.platform) return false;
+    if (!Number.isInteger(row[7]) || row[7] < 1 || row[7] > 5) return false;
+    const date = dateOf(row);
+    if (window && ((filters.start && date < filters.start) || (filters.end && date > filters.end) || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date < window.start || date > window.end)) return false;
+    if (window && filters.rating !== undefined && filters.rating !== '' && row[7] !== Number(filters.rating)) return false;
+    if (segment && !segment.stars.includes(row[7])) return false;
+    if (filters.period && !date.startsWith(filters.period)) return false;
+    if (filters.maxRating && row[7] > filters.maxRating) return false;
+    return true;
+  });
+  const storefrontCodes = markets => [...new Set(markets.split(',').map(code => code.trim()).filter(code => /^[A-Z]{2}$/.test(code)))].sort();
+  if (indexOnly && approvedGeo.size) {
+    const geographicRows = eligibleIdentities.filter(({ row, markets }) => {
+      const approval = approvedGeo.get(row[0]);
+      if (row[3] !== 'Android' || !approval?.country ||
+          (filters.country !== 'ALL' && filters.country !== 'UNKNOWN' && filters.country !== approval.country)) return false;
+      const storefronts = storefrontCodes(markets);
+      return storefronts.length !== 1 || !MARKETS_WEB.countryCodes.includes(storefronts[0]);
+    });
+    if (geographicRows.length) {
+      const geoStarted = Date.now();
+      if (!hydrateMarketsReviewPage_(sheet, width, geographicRows, rangeOptions)) {
+        if (filters.deadline) throw marketsReviewPendingError_('Las reseñas cambiaron durante la consulta. Reintenta la selección.');
+        return queryMarketsReviews_(ss, { ...filters, fullRead: true }, window, includeTranslations, apps, paging && { ...paging, fullRead: true });
+      }
+      readMs += Date.now() - geoStarted;
+    }
+  }
+  budget();
+  let candidates = eligibleIdentities
+    .flatMap(({ row, rowNumber, markets, key }, i) => {
+      if (i % 512 === 0) budget();
+      const date = dateOf(row), android = row[3] === 'Android';
+      const storefronts = storefrontCodes(markets);
       let country = storefronts.length === 1 && MARKETS_WEB.countryCodes.includes(storefronts[0]) ? storefronts[0] : 'UNKNOWN';
       let attributionMethod = country !== 'UNKNOWN' ? 'single_storefront' :
         storefronts.length > 1 ? 'multi_storefront_ambiguous' : 'no_evidence';
       const approval = country === 'UNKNOWN' && android && approvedGeo.get(row[0]);
       const eligible = approval && (byPackage.get(row[4]) || []).map(app => app.countryCode);
-      if (approval && approval.packageName === row[4] && new Set(eligible).size > 1 &&
+      if (approval && (filters.country === 'ALL' || filters.country === 'UNKNOWN' || filters.country === approval.country) && approval.packageName === row[4] && new Set(eligible).size > 1 &&
           eligible.includes(approval.country) && approval.digest === marketsAndroidGeographyDigest_(row, approval.automatic)) {
         const evidence = marketsAndroidGeographyApprovalEvidence_(row, eligible, approval);
         if (evidence?.status === 'VALIDAR' && evidence.candidate === approval.country) {
@@ -577,26 +606,59 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
       counts.set(key, count + 1); return count < limit;
     });
   }
-  if (filters.interactive && !paging && !filters.npsOnly && candidates.length > 250) {
+  if (filters.panelLive && candidates.length > 20000) {
+    throw Object.assign(new Error('La selección de reseñas requiere una vista publicada. Reduce el ámbito o reintenta.'), { code: 'REVIEW_READ_BUDGET' });
+  }
+  if (filters.interactive && !paging && !filters.npsOnly && !filters.panelLive && candidates.length > 250) {
     throw new Error('La selección de reseñas requiere una vista publicada. Reintenta cuando termine la actualización.');
   }
-  if (indexOnly && !paging && !filters.npsOnly && candidates.length) {
-    if (!hydrateMarketsReviewPage_(sheet, width, candidates)) {
-      return queryMarketsReviews_(ss, { ...filters, fullRead: true }, window, includeTranslations, apps,
-        paging && { ...paging, fullRead: true });
+  if (indexOnly && candidates.length && ((!paging && !filters.npsOnly) || scopedEvidence)) {
+    const evidenceWidth = paging || filters.npsOnly || filters.blockSummaryOnly ? Math.min(width, 11) : width;
+    const groups = filters.indicatorStart ? [
+      [candidates.filter(candidate => candidate.date >= filters.indicatorStart), width],
+      [filters.audience ? candidates.filter(candidate => candidate.date < filters.indicatorStart) : [], Math.min(width, 11)]
+    ] : [[candidates, evidenceWidth]];
+    const hydrateStarted = Date.now();
+    for (const [group, columns] of groups) {
+      budget();
+      // Geo approvals may already have supplied the complete row.
+      const missing = group.filter(candidate => candidate.row.length < columns);
+      if (missing.length && !hydrateMarketsReviewPage_(sheet, columns, missing, rangeOptions)) {
+        if (filters.deadline) throw marketsReviewPendingError_('Las reseñas cambiaron durante la consulta. Reintenta la selección.');
+        return queryMarketsReviews_(ss, { ...filters, fullRead: true }, window, includeTranslations, apps,
+          paging && { ...paging, fullRead: true });
+      }
     }
+    readMs += Date.now() - hydrateStarted;
+  }
+  budget();
+  if (derivedCount) {
+    const indexedCandidates = candidates.filter(candidate => candidate.rowNumber <= derivedCount + 1);
+    budget();
+    readMarketsReviewRanges_(derived, derived.getLastColumn(), indexedCandidates, (candidate, row) => {
+      derivedRows.set(candidate.rowNumber, row);
+    }, rangeOptions);
   }
   const compare = filters.sort === 'HELPFUL' ? compareMarketsHelpfulReviews_ : compareMarketsReviewRows_;
   const libraryIds = new Map();
+  // Cada huella se verifica una sola vez por candidata, nunca por toda la hoja.
+  const indexedEvidenceFor = candidate => {
+    if (!Object.hasOwn(candidate, 'indexedRow')) {
+      const saved = derivedRows.get(candidate.rowNumber);
+      candidate.indexedRow = saved && classification && saved[0] === candidate.row[0] &&
+        marketsAudienceMatchesFunctionalVersion_(saved[2], classification.version) && saved[7] &&
+        saved[1] === marketsReviewTextDigest_(candidate.row) ? saved : null;
+    }
+    return candidate.indexedRow;
+  };
   if (classification?.library && !filters.npsOnly) {
-    const missing = candidates.filter(candidate => {
-      const saved = derivedRows[candidate.rowNumber - 2];
-      return !saved || !saved[7] || saved[0] !== candidate.row[0] ||
-        !marketsAudienceMatchesFunctionalVersion_(saved[2], classification.version) ||
-        saved[1] !== marketsReviewTextDigest_(candidate.row);
-    });
+    const missing = candidates.filter((candidate, i) => { if (i % 256 === 0) budget(); return !indexedEvidenceFor(candidate); });
     if (missing.length > (filters.interactive ? 250 : MARKETS_REVIEW_INDEX_BATCH)) {
-      throw new Error('La clasificación de reseñas se está actualizando. Vuelve a consultar en unos minutos.');
+      const firstMissingRow = missing.reduce((first, candidate) => Math.min(first, candidate.rowNumber), Infinity);
+      console.log(JSON.stringify({ operation: 'review-index-pending', country: filters.country,
+        missing: missing.length, firstMissingRow, candidates: candidates.length }));
+      throw Object.assign(new Error('La clasificación de reseñas se está actualizando. Vuelve a consultar en unos minutos.'),
+        { code: 'REVIEW_INDEX_PENDING', firstMissingRow });
     }
     if (missing.length) {
       const ids = classifyMarketsFunctionalBatch_(missing.map(({ row }) => row), classification.library.pins);
@@ -607,16 +669,14 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
     const { row } = candidate;
     const original = marketsReviewOriginalText_(row);
     if (search && !normalizeReviewEvidence_(original).includes(search)) return false;
-    const saved = derivedRows[candidate.rowNumber - 2];
-    const indexed = saved && classification && saved[0] === row[0] &&
-      marketsAudienceMatchesFunctionalVersion_(saved[2], classification.version) &&
-      saved[1] === marketsReviewTextDigest_(row) && Boolean(saved[7]);
+    const saved = indexedEvidenceFor(candidate);
+    const indexed = Boolean(saved);
     const indexedAudience = audienceRules && indexed && saved[2] === audienceVersion;
     const indexedEvidence = filters.audience && indexedAudience && safeJsonParse_(saved[8]);
     if ((!indexed && rules) || (filters.audience && !indexedEvidence)) {
       classified++;
-      if (filters.interactive && classified > 250) {
-        throw new Error('La clasificación de reseñas se está actualizando. Vuelve a consultar en unos minutos.');
+      if (filters.interactive && !filters.deferFunctional && classified > 250) {
+        throw Object.assign(new Error('La clasificación de reseñas se está actualizando. Vuelve a consultar en unos minutos.'), { code: 'REVIEW_INDEX_PENDING', firstMissingRow: candidate.rowNumber });
       }
     }
     const needsAudience = audienceRules && (filters.audience ? !indexedEvidence : !indexedAudience);
@@ -639,27 +699,52 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
     candidate.ids = ids;
     return true;
   }
-  const matching = filterText ? candidates.filter(matchingEvidence) : candidates;
+  const matching = filterText ? candidates.filter((candidate, i) => { if (i % 128 === 0) budget(); return matchingEvidence(candidate); }) : candidates;
   let page;
   if (paging) {
     matching.sort(compare);
     page = paginateMarketsReviews_(matching, paging, window);
     if (indexOnly && page.rows.length) {
       const startedTextRead = Date.now();
-      if (!hydrateMarketsReviewPage_(sheet, width, page.rows)) {
+      budget();
+      if (!hydrateMarketsReviewPage_(sheet, width, page.rows, rangeOptions)) {
+        if (filters.deadline) throw marketsReviewPendingError_('Las reseñas cambiaron durante la consulta. Reintenta la selección.');
         return queryMarketsReviews_(ss, filters, window, includeTranslations, apps, { ...paging, fullRead: true });
       }
       readMs += Date.now() - startedTextRead;
     }
   }
+  // Optional labels must never prevent reading the selected comments. Reuse
+  // only verified index rows; do not call the external classifier on this path.
+  if (filters.decoratePage && page?.rows.length && Date.now() < (filters.deadline || Infinity) - 3000) {
+    try {
+      const labelClassification = marketsReviewClassification_(ss);
+      const index = typeof marketsReviewIndexSheet_ === 'function' && marketsReviewIndexSheet_(ss);
+      const indexed = new Map();
+      if (index) readMarketsReviewRanges_(index, index.getLastColumn(), page.rows.filter(candidate => candidate.rowNumber <= index.getLastRow()),
+        (candidate, row) => indexed.set(candidate.rowNumber, row), rangeOptions);
+      for (const candidate of page.rows) {
+        const saved = indexed.get(candidate.rowNumber), row = candidate.row;
+        const verified = saved && saved[0] === row[0] && saved[7] &&
+          marketsAudienceMatchesFunctionalVersion_(saved[2], labelClassification.version) && saved[1] === marketsReviewTextDigest_(row);
+        if (verified) candidate.visibleBlocks = marketsReviewBlocks_(JSON.parse(saved[3]), labelClassification.knownBlocks);
+        else if (!labelClassification.library && labelClassification.rules) candidate.visibleBlocks = marketsReviewBlocks_(
+          classifyReviewEvidence_(marketsReviewOriginalText_(row), labelClassification.rules), labelClassification.knownBlocks);
+      }
+    } catch (error) { console.warn('Etiquetas de comentarios no disponibles: ' + String(error?.message || error)); }
+  }
+  if (!paging) budget();
   const results = filters.npsOnly
     ? matching.map(({ row, date, apps, attributionMethod }) => ({
       date, rating: row[7], entities: marketsReviewEntities_(apps, row[4]), attributionMethod
     }))
-    : (page?.rows || matching).map(candidate => {
+    : (page?.rows || matching).map((candidate, i) => {
+      if (!paging && i % 128 === 0) budget();
       if (!filterText) matchingEvidence(candidate);
       const { row, key, date, countries, android, storefronts, attributionMethod, sharedListing, apps, ids } = candidate;
       const [country] = countries;
+      if (filters.blockSummaryOnly) return { key, date, rating: row[7], entities: marketsReviewEntities_(apps, row[4]),
+        blocks: marketsReviewBlocks_(ids, knownBlocks), countries, platform: row[3], attributionMethod };
       const url = android ? 'https://play.google.com/store/apps/details?id=' + encodeURIComponent(row[4]) +
         '&reviewId=' + encodeURIComponent(row[5]) : row[3] === 'iOS' && storefronts.length === 1 && /^\d+$/.test(row[4])
           ? 'https://apps.apple.com/' + storefronts[0].toLowerCase() + '/app/' + row[4] + '?see-all=reviews&platform=iphone' : '';
@@ -667,7 +752,8 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
       return { key, listings: apps.map(app => ({ country: app.countryCode, app: app.appName, entity: app.isBbva ? 'BBVA Empresas' : app.appName })),
         entities: marketsReviewEntities_(apps, row[4]),
         ...(filters.includeAudience ? { relevance: candidate.relevance } : {}),
-        blocks: marketsReviewBlocks_(ids, knownBlocks), app: apps[0]?.appName || String(row[4]), countries: [country], storefronts,
+        blocks: candidate.visibleBlocks || marketsReviewBlocks_(ids, knownBlocks),
+        ...(filters.deferFunctional && !candidate.visibleBlocks ? { blocksPending: true } : {}), app: apps[0]?.appName || String(row[4]), countries: [country], storefronts,
         attributionMethod, confidence: country === 'UNKNOWN' ? 'unknown' : 'inferred',
         platform: row[3], ...(android ? { volumeKey: 'ANDROID|' + String(row[4]).toLowerCase() } : {}), date, rating: row[7], version: String(row[8]),
         title: row[9], original: row[10], text: row[languageColumn] || row[10], url,
@@ -682,7 +768,7 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
     })
     .sort(compare);
   const stats = { readMs, classificationMs, queryMs: Date.now() - started,
-    read: stored.length, indexOnly, classified, returned: results.length };
+    read: stored.length, candidates: candidates.length, geographicCandidates: eligibleIdentities.length, indexOnly, classified, returned: results.length };
   if (filters.timing) Object.assign(filters.timing, stats);
   console.log(JSON.stringify({ operation: 'review-query', ...stats }));
   return page ? { ...page, rows: results } : results;
@@ -704,23 +790,33 @@ function compareMarketsHelpfulReviews_(a, b) {
   return votes(b) - votes(a) || compareMarketsReviewRows_(a, b);
 }
 
-/** Recupera como máximo cuatro intervalos, separados por los huecos más grandes. */
-function hydrateMarketsReviewPage_(sheet, width, rows) {
+/** Recupera intervalos separados por los huecos más grandes; conserva cuatro para los jobs. */
+function readMarketsReviewRanges_(sheet, width, rows, visit, options = {}) {
   const ordered = rows.slice().sort((a, b) => a.rowNumber - b.rowNumber);
   const splits = new Set(ordered.slice(1).map((row, index) => ({ index: index + 1, gap: row.rowNumber - ordered[index].rowNumber }))
-    .filter(item => item.gap > 16).sort((a, b) => b.gap - a.gap).slice(0, 3).map(item => item.index));
+    .filter(item => item.gap > 16).sort((a, b) => b.gap - a.gap).slice(0, (options.maxRanges || 4) - 1).map(item => item.index));
   let first = 0;
   for (let end = 1; end <= ordered.length; end++) {
     if (end < ordered.length && !splits.has(end)) continue;
     const startRow = ordered[first].rowNumber;
-    const values = sheet.getRange(startRow, 1, ordered[end - 1].rowNumber - startRow + 1, width).getValues();
+    options.beforeRead?.();
+    const count = ordered[end - 1].rowNumber - startRow + 1;
+    const values = sheet.getRange(startRow, 1, count, width).getValues();
+    if (options.timing) { options.timing.readCells = (options.timing.readCells || 0) + count * width; options.timing.rangeReads = (options.timing.rangeReads || 0) + 1; }
     for (const candidate of ordered.slice(first, end)) {
       const current = values[candidate.rowNumber - startRow];
-      // A capture can update a row while the page is being read.
-      if (!current || candidate.row.some((value, index) => String(value) !== String(current[index]))) return false;
-      candidate.row = current;
+      if (visit(candidate, current) === false) return false;
     }
     first = end;
   }
   return true;
+}
+
+/** Verifica la identidad y los valores ya leídos al completar una fila. */
+function hydrateMarketsReviewPage_(sheet, width, rows, options) {
+  return readMarketsReviewRanges_(sheet, width, rows, (candidate, current) => {
+    if (!current || candidate.row.slice(0, width).some((value, index) => String(value) !== String(current[index]))) return false;
+    candidate.row = current;
+    return true;
+  }, options);
 }
