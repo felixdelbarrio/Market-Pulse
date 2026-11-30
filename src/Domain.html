@@ -223,10 +223,14 @@
         const sharedMarket=meta.volumeScope==="SHARED_LISTING"&&selection.country!=="ALL";
         Object.assign(base,{sharedMarket,estimatedCountryRatingVolume:null,
           volumeReason:sharedMarket?(selection.inferGeography==="NO"?"INFERENCE_DISABLED":"NO_REPRESENTATIVE_SAMPLE"):null});
-        if(!previous||![current.ratingEom,previous.ratingEom].every(value=>finite(value)&&value>=1&&value<=5)||![current.ratingCountEom,previous.ratingCountEom].every(value=>Number.isSafeInteger(value)&&value>=0)){rawItems.push({...base,available:false,reason:"MISSING_BASE"});return}
-        const newReviews=current.ratingCountEom-previous.ratingCountEom;
+        const comparableCounts=previous&&[current.ratingCountEom,previous.ratingCountEom].every(value=>Number.isSafeInteger(value)&&value>=0);
+        const newReviews=comparableCounts?current.ratingCountEom-previous.ratingCountEom:null;
+        // El volumen observado no depende de poder estimar la nota. Un descenso
+        // del contador no es un número negativo de nuevas valoraciones.
+        if(!sharedMarket&&comparableCounts&&newReviews>=0)base.newReviews=newReviews;
+        if(!previous||!comparableCounts||![current.ratingEom,previous.ratingEom].every(value=>finite(value)&&value>=1&&value<=5)){rawItems.push({...base,available:false,reason:"MISSING_BASE"});return}
         const inputSignature=[previous.ratingEom,previous.ratingCountEom,current.ratingEom,current.ratingCountEom].join("|");
-        if(!(newReviews>0)){rawItems.push({...base,inputSignature,available:false,reason:"NO_NEW_REVIEWS"});return}
+        if(!(newReviews>0)){rawItems.push({...base,inputSignature,available:false,reason:newReviews<0?"COUNT_DECREASE":"NO_NEW_REVIEWS"});return}
         const rating=(current.ratingCountEom*current.ratingEom-previous.ratingCountEom*previous.ratingEom)/newReviews;
         const currentHalfStep=ratingRoundingHalfStep(current.ratingEom,current.platform),previousHalfStep=ratingRoundingHalfStep(previous.ratingEom,previous.platform);
         const roundingUncertainty=(current.ratingCountEom*currentHalfStep+previous.ratingCountEom*previousHalfStep)/newReviews;
@@ -272,7 +276,11 @@
       const periods=monthlyCalendarPeriods(scoped.filter(row=>finite(row.ratingEom)&&(!period||row.month<=period)).map(row=>row.month),period,limit,includePreviousMonth);
       if(!periods.length)return{periods,blocks:[]};
       const baseline=previousCalendarMonth(periods[0]),end=periods.at(-1);
-      const index=indexMonthlyVoice(scoped.filter(row=>isCriticalPlatform(row.platform)&&row.month>=baseline&&row.month<=end),snapshot);
+      // Una ficha compartida no es una señal local, ni debe entrar en el total
+      // de esta vista. La exclusión se aplica también al modelo exportado.
+      const shared=new Set((snapshot||[]).filter(row=>row.volumeScope==="SHARED_LISTING"||row.volumeMarkets>1).map(row=>row.appKey));
+      for(const row of scoped)if(row.volumeScope==="SHARED_LISTING"||row.volumeMarkets>1)shared.add(row.appKey);
+      const index=indexMonthlyVoice(scoped.filter(row=>isCriticalPlatform(row.platform)&&!shared.has(row.appKey)&&row.month>=baseline&&row.month<=end),snapshot);
       const months=periods.map(month=>monthlyNewReviewImpactForPeriod(index,selection,month));
       const blocks=["iOS","Android"].flatMap(platform=>{
         const byListing=new Map();
@@ -283,18 +291,16 @@
             byListing.get(row.appKey).cells[monthIndex]=row;
           }
         });
-        // A platform or listing is only visible if it has a publishable rating
-        // somewhere in the selected window. Gaps within it remain visible.
-        const rows=[...byListing.values()].filter(row=>row.cells.some(cell=>cell?.available)).map(row=>{
+        // Independent listings remain useful when only their net volume is
+        // known. Hide a listing only if neither metric is available.
+        const rows=[...byListing.values()].filter(row=>row.cells.some(cell=>cell?.available||finite(cell?.newReviews))).map(row=>{
           const last=row.cells.slice().reverse().find(Boolean);
           return{...row,country:last.country,countryCode:last.countryCode,scopeLabel:last.scopeLabel,volumeScope:last.volumeScope,sharedMarket:last.sharedMarket};
         });
         if(!rows.length)return[];
         rows.sort((a,b)=>a.country.localeCompare(b.country,"es")||a.appKey.localeCompare(b.appKey));
-        // Preserve the established weighted platform summary for comparable
-        // listings, never blending a country-local shared listing into it.
-        const comparable=rows.filter(row=>!row.sharedMarket);
-        const total=comparable.length>1?months.map(model=>model.summary.platforms.find(item=>item.platform===platform&&!item.sharedMarket)||null):null;
+        // The source index already excludes every shared listing.
+        const total=rows.length>1?months.map(model=>model.summary.platforms.find(item=>item.platform===platform)||null):null;
         return[{platform,rows,total}];
       });
       return{periods,blocks};

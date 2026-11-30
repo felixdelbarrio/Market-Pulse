@@ -474,7 +474,9 @@ test('a failed metadata write invalidates the in-flight build without invalidati
   }) };
   const invalidations = [];
   api.advanceMarketsReviewGeneration_ = (_properties, sourceChanged = false) => invalidations.push(sourceChanged);
-  assert.throws(() => api.refreshMarketsAndroidMetadataPage_(sheet, {}, 'package', [{ id: 'review', metadata: { helpful: 8 } }]), /partial write/);
+  const listing = { platform: 'Android', packageName: 'package', countryCode: 'ES' };
+  assert.throws(() => api.refreshMarketsReviewMetadataBatch_(sheet, {}, listing,
+    [api.marketsAndroidMetadataObservation_(listing, { id: 'review', metadata: { helpful: 8 } })]), /partial write/);
   assert.deepEqual(invalidations, [false, false]);
 });
 

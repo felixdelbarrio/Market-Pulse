@@ -48,32 +48,55 @@ test("calendar gaps, missing bases, rounded rating, count resets and no growth n
     ...pair("huawei","Huawei","ES","2026-10","2026-11")];
   const h=D.monthlyNewReviewHistory(rows,[],scope,"2026-11",6);
   assert.deepEqual(plain(h.periods),["2026-06","2026-07","2026-08","2026-09","2026-10","2026-11"]);
-  assert.deepEqual(plain(h.blocks.map(b=>b.platform)),["iOS"]);
+  assert.deepEqual(plain(h.blocks.map(b=>b.platform)),["iOS","Android"]);
+  assert.equal(h.blocks[1].rows[0].cells.at(-1).newReviews,20);
+  assert.equal(h.blocks[1].rows[0].cells.at(-1).rating,null);
   const cells=h.blocks[0].rows[0].cells;
   assert.equal(cells[0].available,true);assert.equal(cells[1],null);assert.equal(cells[2].reason,"MISSING_BASE");
-  assert.equal(cells[3].reason,"NO_NEW_REVIEWS");assert.equal(cells[4].reason,"NO_NEW_REVIEWS");assert.equal(cells[5].available,true);
+  assert.equal(cells[3].reason,"NO_NEW_REVIEWS");assert.equal(cells[4].reason,"COUNT_DECREASE");assert.equal(cells[5].available,true);
   const html=C.newReviewImpact(h,options);
-  assert.match(html,/Falta uno de los dos cierres comparables/);assert.doesNotMatch(html,/data-platform="Android"|data-platform="Huawei"/);
+  assert.match(html,/Falta uno de los dos cierres comparables/);assert.doesNotMatch(html,/data-platform="Huawei"/);
   const empty=D.monthlyNewReviewHistory(rows,[],{...scope,country:"TR"},"2026-11");
   assert.match(C.newReviewImpact(empty,options),/Sin estimaciones publicables/);
 });
 
-test("shared Android history deduplicates listings globally, preserves unknown local volume, and rejects conflicting inputs",()=>{
+test("shared listings are excluded from local and global history and platform totals; independent Android remains",()=>{
   const shared={volumeScope:"SHARED_LISTING",volumeKey:"shared-android"};
   const androidPair=(key,country)=>[close(key,"Android",country,"2026-09",4.2,100,shared),close(key,"Android",country,"2026-10",4.25,120,shared)];
   const rows=[...androidPair("a-es","ES"),...androidPair("a-co","CO"),
     close("a-es","Android","ES","2026-11",4.2,140,shared),close("a-co","Android","CO","2026-11",4.3,140,shared),
-    ...pair("ios-es","iOS","ES","2026-09","2026-10"),...pair("ios-co","iOS","CO","2026-09","2026-10")];
-  const h=D.monthlyNewReviewHistory(rows,[],scope,"2026-11",2);
+    ...pair("ios-es","iOS","ES","2026-09","2026-10"),...pair("ios-co","iOS","CO","2026-09","2026-10"),
+    ...pair("a-tr","Android","TR","2026-09","2026-10"),...pair("a-mx","Android","MX","2026-09","2026-10"),
+    ...pair("a-tr-hidden","Android","TR","2026-09","2026-10")];
+  for(const row of rows.filter(r=>["a-tr","a-mx","a-tr-hidden"].includes(r.appKey)))row.ratingEom+=.012345;
+  const snapshot=[{appKey:"a-tr-hidden",volumeScope:"SHARED_LISTING"}];
+  const h=D.monthlyNewReviewHistory(rows,snapshot,scope,"2026-11",2);
   assert.deepEqual(plain(h.blocks.map(b=>b.platform)),["iOS","Android"]);
   const [ios,android]=h.blocks;
-  assert.equal(ios.total[0].newReviews,40);assert.equal(ios.total[0].rating,D.monthlyNewReviewImpact(rows,[],scope,"2026-10").summary.platforms.find(r=>r.platform==="iOS").rating);
-  assert.equal(android.rows.length,1);assert.equal(android.rows[0].cells[0].newReviews,20);assert.equal(android.rows[0].cells[1].reason,"SHARED_CONFLICT");
-  const local=D.monthlyNewReviewHistory(rows,[],{...scope,country:"ES",inferGeography:"NO"},"2026-11",2);
-  const localRow=local.blocks.find(b=>b.platform==="Android").rows[0].cells[0];
-  assert.equal(localRow.newReviews,null);assert.equal(localRow.volumeReason,"INFERENCE_DISABLED");assert.equal(localRow.rating,android.rows[0].cells[0].rating);
-  const html=C.newReviewImpact(local,options);
-  assert.match(html,/Ficha Android multipaís/);assert.match(html,/Volumen local N\/D: inferencia desactivada/);
+  assert.equal(ios.total[0].newReviews,40);assert.equal(android.total[0].newReviews,40);
+  assert.deepEqual(plain(android.rows.map(row=>row.appKey)),["a-mx","a-tr"]);
+  const local=D.monthlyNewReviewHistory(rows,snapshot,{...scope,country:"ES",inferGeography:"NO"},"2026-11",2);
+  assert.deepEqual(plain(local.blocks.map(b=>b.platform)),["iOS"]);
+  assert.doesNotMatch(C.newReviewImpact(local,options),/Ficha Android multipaís|data-platform="Android"/);
+  const tr=D.monthlyNewReviewHistory(rows,snapshot,{...scope,country:"TR"},"2026-11",2);
+  assert.equal(tr.blocks[0].rows[0].appKey,"a-tr");
+});
+
+test("known count survives invalid rating precision; zero and counter resets stay distinct",()=>{
+  const rows=[close("ios","iOS","MX","2026-05",4.83,76501),close("ios","iOS","MX","2026-06",4.82,76819),
+    close("ios","iOS","MX","2026-07",4.820123,76819),close("ios","iOS","MX","2026-08",4.820123,76800),
+    close("ios","iOS","MX","2026-09",4.820124,77200),close("ios","iOS","MX","2026-10",null,77300)];
+  const h=D.monthlyNewReviewHistory(rows,[],{...scope,country:"MX"},"2026-10",5);
+  const cells=h.blocks[0].rows[0].cells;
+  assert.equal(cells[0].reason,"ROUNDING");assert.equal(cells[0].newReviews,318);assert.equal(cells[0].rating,null);
+  assert.equal(cells[1].reason,"NO_NEW_REVIEWS");assert.equal(cells[1].newReviews,0);
+  assert.equal(cells[2].reason,"COUNT_DECREASE");assert.equal(cells[2].newReviews,null);
+  assert.equal(cells[3].available,true);assert.equal(cells[4].reason,"MISSING_BASE");assert.equal(cells[4].newReviews,100);
+  const html=C.newReviewImpact(h,options);
+  assert.match(html,/Precisión insuficiente/);assert.match(html,/Contador reducido/);assert.match(html,/318/);
+  const index=fs.readFileSync(new URL("../src/Index.html",import.meta.url),"utf8");
+  assert.match(index,/<strong class="new-review-definition">No todas las valoraciones incluyen una reseña:/);
+  assert.match(index,/Qué nota dejan las nuevas valoraciones/);
 });
 
 test("history never calls server APIs and keeps one listing row per month",()=>{

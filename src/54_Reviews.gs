@@ -123,7 +123,239 @@ function parseMarketsReviewFeed_(app, page, payload) {
       app.platform, app.appId, id, updatedAt, rating, trimString_(entry['im:version']?.label),
       trimString_(entry.title?.label), original, '', '', '', '', metadata]];
   });
-  return { rows, more: links.some(link => link.rel === 'next' && String(link.href).split('?')[0].replace(/\/xml$/, '/json') === marketsReviewFeedUrl_(app, page + 1)) };
+  const more = links.some(link => link.rel === 'next' && String(link.href).split('?')[0].replace(/\/xml$/, '/json') === marketsReviewFeedUrl_(app, page + 1));
+  // The feed may include an app header, which is not a customer review.
+  const reviewEntries = entries.filter(entry => entry['im:rating'] != null || (entry.updated && entry.content && !entry['im:name']));
+  return { rows, more, rejected: Math.max(0, reviewEntries.length - rows.length),
+    paginationWarning: links.some(link => link.rel === 'next') && !more };
+}
+
+// A bounded, independent reconciliation of the public review feeds. The
+// ordinary ingestion owns review insertion/edits; this job audits those
+// records and only refreshes store_metadata on unambiguous existing rows.
+const MARKETS_IOS_METADATA_REFRESH = 'MARKETS_IOS_METADATA_REFRESH';
+const MARKETS_METADATA_AUDIT_VERSION = 2;
+const MARKETS_METADATA_AUDIT_FIELDS = Object.freeze([
+  'checked', 'matched', 'storefrontMatched', 'missing', 'outdated', 'conflicts', 'duplicates', 'missingStorefront', 'invalidMetadata', 'rejected', 'emptyPages', 'paginationWarnings', 'limitedListings', 'failedListings'
+]);
+
+function advanceMarketsIosMetadata_(now = new Date(), manual = false) {
+  return advanceMarketsReviewMetadata_('iOS', now, manual);
+}
+
+function marketsIosMetadataObservation_(row) {
+  return { key: row[0], id: row[5], date: row[6], rating: row[7], title: row[9], original: row[10], metadata: marketsReviewMetadata_(row) };
+}
+
+function newMarketsMetadataAudit_() {
+  return Object.fromEntries(MARKETS_METADATA_AUDIT_FIELDS.map(field => [field, 0]));
+}
+
+function marketsMetadataAuditHasFindings_(audit) {
+  return ['missing', 'outdated', 'conflicts', 'duplicates', 'missingStorefront', 'invalidMetadata', 'rejected', 'paginationWarnings', 'failedListings']
+    .some(field => audit[field] > 0);
+}
+
+function advanceMarketsReviewMetadata_(platform, now, manual = false) {
+  const android = platform === 'Android';
+  const properties = PropertiesService.getScriptProperties();
+  const key = android ? MARKETS_PLAY_METADATA_REFRESH : MARKETS_IOS_METADATA_REFRESH;
+  const day = Utilities.formatDate(now, MARKETS_CONFIG.timeZone, 'yyyy-MM-dd');
+  if (android && Number(properties.getProperty('MARKETS_PLAY_REVIEW_PAUSE')) > now.getTime()) return null;
+  // A completed daily job must be a cheap no-op, including on idle supervisor turns.
+  const initial = safeJsonParse_(properties.getProperty(key) || 'null');
+  if (!manual && initial?.auditVersion === MARKETS_METADATA_AUDIT_VERSION && initial.complete && initial.completedDay === day) return false;
+  const lock = LockService.getUserLock();
+  if (!lock.tryLock(1000)) return null;
+  try {
+    const previous = safeJsonParse_(properties.getProperty(key) || 'null');
+    if (!manual && previous?.auditVersion === MARKETS_METADATA_AUDIT_VERSION && previous.complete && previous.completedDay === day) return false;
+    const ss = openMarketsSpreadsheet_(), sheet = marketsReviewSheet_(ss);
+    if (marketsReviewWidth_(sheet) !== MARKETS_REVIEW_METADATA_COLUMN) throw new Error('Falta la columna store_metadata.');
+    const listings = marketsReviewRecoveryListings_(ss).filter(app => app.platform === platform)
+      .sort((a, b) => ((android ? a.packageName : a.appId) + '|' + a.countryCode).localeCompare((android ? b.packageName : b.appId) + '|' + b.countryCode));
+    const windowPages = Number(properties.getProperty(android ? 'MARKETS_PLAY_METADATA_WINDOW_PAGES' : 'MARKETS_IOS_METADATA_WINDOW_PAGES')) || 3;
+    const limit = Math.max(1, Math.min(10, Math.floor(windowPages)));
+    const signature = marketsReviewDigest_([limit, listings.map(app => [android ? app.packageName : app.appId, app.countryCode, app.appKey])]);
+    const state = previous && !previous.complete && previous.auditVersion === MARKETS_METADATA_AUDIT_VERSION && previous.signature === signature
+      ? previous : { auditVersion: MARKETS_METADATA_AUDIT_VERSION, signature, day, listing: 0, page: 0, token: '', pages: 0, done: 0, updated: 0, audit: newMarketsMetadataAudit_() };
+    state.total = listings.length;
+    state.windowPages = limit;
+    if (state.listing >= listings.length) {
+      state.done = state.total;
+      state.complete = true;
+      state.completedDay = day;
+      state.updatedAt = new Date().toISOString();
+      delete state.runningUntil;
+      properties.setProperty(key, JSON.stringify(state));
+      return true;
+    }
+    const listing = listings[state.listing];
+    state.runningUntil = Date.now() + 7 * 60 * 1000;
+    properties.setProperty(key, JSON.stringify(state));
+    let readingFeed = true;
+    try {
+      // Same pages as the old Android refresh; up to three in one turn, with
+      // a single key-column read and hydration for their combined observations.
+      // iOS uses the same default window, configurable up to ten RSS pages.
+      let page = state.page || 0, token = state.token || '', pages = 0, finished = false;
+      const visited = new Set(), observations = [], diagnostic = newMarketsMetadataAudit_();
+      const deadline = Date.now() + 90000;
+      while (pages < 3 && page < limit && !finished && (pages === 0 || Date.now() < deadline)) {
+        const result = android ? fetchPlayReviewPage_(listing, token) : fetchMarketsIosReviewPage_(listing, page + 1);
+        observations.push(...result.rows.map(review => android ? marketsAndroidMetadataObservation_(listing, review) : marketsIosMetadataObservation_(review)));
+        diagnostic.rejected += result.rejected || 0;
+        diagnostic.emptyPages += Number(result.rows.length === 0);
+        diagnostic.paginationWarnings += Number(Boolean(result.paginationWarning));
+        pages++;
+        page++;
+        const more = android ? Boolean(result.next) : result.more;
+        visited.add(token);
+        const repeated = android && more && visited.has(result.next);
+        if (repeated) diagnostic.paginationWarnings++;
+        if (page >= limit && more && !repeated) diagnostic.limitedListings++;
+        finished = !more || repeated || Boolean(result.paginationWarning) || page >= limit;
+        token = android && !finished ? result.next : '';
+      }
+      if (!pages) throw new Error('Cursor de auditoría fuera de la ventana configurada.');
+      readingFeed = false;
+      const batch = refreshMarketsReviewMetadataBatch_(sheet, properties, listing, observations);
+      for (const field of MARKETS_METADATA_AUDIT_FIELDS) {
+        diagnostic[field] += batch.audit[field];
+        state.audit[field] += diagnostic[field];
+      }
+      state.updated += batch.updated;
+      // Bounded per-storefront diagnostics; counts are batch observations, not
+      // a census of the entire store. No review identifiers are persisted here.
+      const scope = state.currentStorefront || { appKey: listing.appKey, country: listing.countryCode, checked: 0, matched: 0, storefrontMatched: 0, missing: 0, missingStorefront: 0, duplicates: 0, conflicts: 0, rejected: 0, paginationWarnings: 0, limitedListings: 0 };
+      for (const field of Object.keys(scope)) if (typeof scope[field] === 'number') scope[field] += diagnostic[field] || 0;
+      state.currentStorefront = scope;
+      if (finished) {
+        state.lastStorefront = { ...scope, checkedAt: new Date().toISOString(), completeWindow: !scope.limitedListings && !scope.paginationWarnings && !scope.rejected };
+        delete state.currentStorefront;
+      }
+      state.pages += pages;
+      state.page = finished ? 0 : page;
+      state.token = finished ? '' : token;
+      delete state.listingFailures;
+      if (finished) state.listing++;
+      // Keep aggregate metrics and the latest affected listing, not personal
+      // data or unbounded arrays of review IDs, in Script Properties/logs.
+      if (marketsMetadataAuditHasFindings_(diagnostic)) state.lastFinding = {
+        appKey: listing.appKey, country: listing.countryCode, checkedAt: new Date().toISOString(),
+        firstAffectedMonth: batch.affectedMonths[0] || '', lastAffectedMonth: batch.affectedMonths.at(-1) || '',
+        ...Object.fromEntries(MARKETS_METADATA_AUDIT_FIELDS.filter(field => diagnostic[field] > 0).map(field => [field, diagnostic[field]]))
+      };
+      console.log(JSON.stringify({ event: 'review-metadata-audit', platform, appKey: listing.appKey, country: listing.countryCode,
+        fromPage: page - pages + 1, toPage: page, updated: batch.updated, affectedMonths: batch.affectedMonths, ...diagnostic }));
+    } catch (error) {
+      const limited = error.rateLimited || /HTTP (429|503)$/.test(error.message);
+      if (android && limited) properties.setProperty('MARKETS_PLAY_REVIEW_PAUSE', String(Date.now() + 60 * 60 * 1000));
+      if (android && state.token && /HTTP (400|404)$/.test(error.message)) {
+        // Retry the listing from its first page, without touching normal cursors.
+        state.page = 0;
+        state.token = '';
+        state.audit.paginationWarnings++;
+      }
+      // A broken/unavailable public listing must not block all other markets.
+      // Provider throttling and Sheet errors are not listing-specific failures.
+      if (!readingFeed || limited) throw error;
+      state.listingFailures = (state.listingFailures || 0) + 1;
+      if (state.listingFailures < 3) throw error;
+      state.audit.failedListings++;
+      delete state.currentStorefront;
+      state.lastFinding = { appKey: listing.appKey, country: listing.countryCode, checkedAt: new Date().toISOString(), failedListings: 1 };
+      console.warn('review-metadata-audit: ' + JSON.stringify({ platform, appKey: listing.appKey, country: listing.countryCode, failedListings: 1 }));
+      state.listing++;
+      state.page = 0;
+      state.token = '';
+      delete state.listingFailures;
+    } finally {
+      delete state.runningUntil;
+      state.done = state.listing;
+      state.complete = state.done >= state.total;
+      if (state.complete) state.completedDay = day;
+      state.updatedAt = new Date().toISOString();
+      properties.setProperty(key, JSON.stringify(state));
+    }
+    return true;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function refreshMarketsReviewMetadataBatch_(sheet, properties, listing, observations) {
+  const audit = newMarketsMetadataAudit_();
+  const byKey = new Map();
+  for (const review of observations) {
+    const previous = byKey.get(review.key);
+    // The same review can move between pages. Count each key once per batch.
+    if (!previous || Date.parse(review.date) >= Date.parse(previous.date)) byKey.set(review.key, review);
+  }
+  audit.checked = byKey.size;
+  if (!byKey.size) return { updated: 0, audit, affectedMonths: [] };
+  const affected = new Set();
+  const markFinding = key => {
+    const month = String(byKey.get(key)?.date || '').slice(0, 7);
+    if (/^\d{4}-\d{2}$/.test(month)) affected.add(month);
+  };
+  const affectedMonths = () => [...affected].sort();
+  const last = sheet.getLastRow();
+  const candidates = last < 2 ? [] : sheet.getRange(2, 1, last - 1, 1).getValues().flatMap(([key], offset) =>
+    byKey.has(key) ? [{ row: [key], rowNumber: offset + 2 }] : []);
+  const counts = new Map();
+  for (const candidate of candidates) counts.set(candidate.row[0], (counts.get(candidate.row[0]) || 0) + 1);
+  audit.matched = counts.size;
+  audit.missing = audit.checked - audit.matched;
+  audit.duplicates = [...counts.values()].filter(count => count > 1).length;
+  for (const key of byKey.keys()) if (counts.get(key) !== 1) markFinding(key);
+  const unique = candidates.filter(candidate => counts.get(candidate.row[0]) === 1);
+  if (!hydrateMarketsReviewPage_(sheet, MARKETS_REVIEW_METADATA_COLUMN, unique)) throw new Error('Las reseñas cambiaron durante la lectura.');
+  const edits = [];
+  let replyChanged = false;
+  for (const { row, rowNumber } of unique) {
+    const review = byKey.get(row[0]), android = listing.platform === 'Android';
+    const identity = row[3] === listing.platform && String(row[4]) === String(android ? listing.packageName : listing.appId) &&
+      String(row[5]) === String(review.id) && (android || (row[2] === listing.countryCode && row[1] === listing.appKey));
+    if (!identity) { audit.conflicts++; markFinding(row[0]); continue; }
+    if (android && listing.countryCode && !String(row[2]).split(',').includes(listing.countryCode)) { audit.missingStorefront++; markFinding(row[0]); }
+    else audit.storefrontMatched++;
+    const sourceDate = Date.parse(review.date), storedDate = row[6] instanceof Date ? row[6].getTime() : Date.parse(row[6]);
+    if (Number.isFinite(sourceDate)) {
+      if (!Number.isFinite(storedDate) || sourceDate > storedDate) { audit.outdated++; markFinding(row[0]); }
+      else if (sourceDate === storedDate && ((review.rating != null && Number(row[7]) !== review.rating) ||
+          (review.original != null && String(row[10]) !== review.original) || (review.title != null && String(row[9]) !== review.title))) { audit.conflicts++; markFinding(row[0]); }
+    }
+    let previous = {};
+    if (row[15] !== '' && row[15] != null) {
+      try {
+        previous = JSON.parse(row[15]);
+        if (!previous || typeof previous !== 'object' || Array.isArray(previous)) throw new Error('Invalid metadata');
+      } catch (error) { audit.invalidMetadata++; markFinding(row[0]); continue; }
+    }
+    const merged = mergeMarketsReviewMetadata_(previous, review.metadata || {});
+    if (!merged || merged === row[15]) continue;
+    replyChanged = replyChanged || parseMarketsReviewMetadata_(merged).reply !== previous.reply;
+    edits.push([rowNumber, merged]);
+  }
+  if (!edits.length) return { updated: 0, audit, affectedMonths: affectedMonths() };
+  // Same metadata-only invalidation as before; no source NPS invalidation or
+  // ingestion/index cursor changes. Even a partially failed write is fenced.
+  advanceMarketsReviewGeneration_(properties);
+  if (replyChanged && listing.platform === 'Android') properties.setProperty('MARKETS_ANDROID_GEO_SOURCE_REVISION', Utilities.getUuid());
+  try {
+    for (let start = 0; start < edits.length;) {
+      let end = start + 1;
+      while (end < edits.length && edits[end][0] === edits[end - 1][0] + 1) end++;
+      sheet.getRange(edits[start][0], MARKETS_REVIEW_METADATA_COLUMN, end - start, 1)
+        .setValues(edits.slice(start, end).map(([, metadata]) => [marketsReviewLiteral_(metadata)]));
+      start = end;
+    }
+    SpreadsheetApp.flush();
+  } finally {
+    advanceMarketsReviewGeneration_(properties);
+  }
+  return { updated: edits.length, audit, affectedMonths: affectedMonths() };
 }
 
 function marketsReviewLiteral_(value) {

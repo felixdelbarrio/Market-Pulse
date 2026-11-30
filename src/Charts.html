@@ -63,34 +63,32 @@
       return`<div class="monthly-matrix-scroll"><table class="monthly-matrix"><caption>${ui.esc(options.reviewNpsEnabled===false?"Evolución mensual del rating y volumen de valoraciones":"Evolución mensual del rating, volumen de valoraciones y NPS de reseñas")}</caption><thead><tr>${header}</tr></thead><tbody>${body}</tbody></table></div>`;
     }
     function newReviewImpact(model,options){
-      const ui=window.MarketsUI,{finite,config,monthlyVoiceScope,monthlyVoiceVolumeDetail}=window.MarketsDomain,translate=options.translate||String;
-      if(!model?.blocks?.length)return ui.empty(translate("Sin estimaciones publicables"),translate("Se necesitan dos cierres consecutivos con rating y volumen acumulado fiables."));
+      const ui=window.MarketsUI,{finite,config,monthlyVoiceVolumeDetail}=window.MarketsDomain,translate=options.translate||String;
+      if(!model?.blocks?.length)return ui.empty(translate("Sin estimaciones publicables"),translate("Solo se muestran fichas independientes con nota o volumen mensual disponible."));
       const header=model.periods.map((month,index)=>{
         const latest=index===model.periods.length-1;
         const status=month===options.currentMonth?translate("En curso"):translate("Cierre seleccionado");
         return `<th scope="col" class="${latest?"latest":""}"><span>${ui.esc(options.monthLabel(month))}</span>${latest?`<small><i></i>${ui.esc(status)}</small>`:""}</th>`;
       }).join("");
-      const reason=row=>row?.reason==="SHARED_CONFLICT"?"La ficha compartida no presenta cierres consistentes":row?.reason==="ROUNDING"?"El redondeo del rating acumulado impide una estimación fiable":row?.reason==="NO_NEW_REVIEWS"?"Sin incremento de valoraciones en el mes":"Falta uno de los dos cierres comparables";
+      const reason=row=>row?.reason==="SHARED_CONFLICT"?"La ficha compartida no presenta cierres consistentes":row?.reason==="ROUNDING"?"El redondeo del rating acumulado impide una estimación fiable":row?.reason==="COUNT_DECREASE"?"El contador acumulado ha disminuido":row?.reason==="NO_NEW_REVIEWS"?"Sin incremento de valoraciones en el mes":"Falta uno de los dos cierres comparables";
       const confidence=row=>row.confidence==="HIGH"?"Estimación estable":row.confidence==="MEDIUM"?"Estimación orientativa":row.confidence==="INDICATIVE"?"Estimación sensible al redondeo":"";
       const cell=(row,index,total)=>{
         const available=finite(row?.rating),volume=finite(row?.newReviews)&&(!total||available),hasImpact=finite(row?.impact);
         const tone=hasImpact&&row.impact>.005?"delta-up":hasImpact&&row.impact<-.005?"delta-down":"";
         const rating=available?options.format(row.rating,2):"—";
-        const detail=[available?(total?translate("Total calculable"):translate(confidence(row))):translate(reason(row)),row?.scopeLabel].filter(Boolean).join(" · ");
-        const count=volume?options.integer(row.newReviews):row?.sharedMarket?"N/D":"—";
+        const detail=[available?(total?translate("Total calculable"):translate(confidence(row))):translate(total?"Sin estimaciones publicables":reason(row)),row?.scopeLabel].filter(Boolean).join(" · ");
+        const count=volume?options.integer(row.newReviews):"—";
+        const gapLabel=!available?(row?.reason==="ROUNDING"?"Precisión insuficiente":row?.reason==="COUNT_DECREASE"?"Contador reducido":row?.reason==="NO_NEW_REVIEWS"?"Sin incremento":total?"Sin estimación":"Sin base comparable"):"";
         const volumeDetail=total?translate("Valoraciones de las fichas calculables"):row?translate(monthlyVoiceVolumeDetail(row)):translate("Sin dato");
         const impact=hasImpact?options.signed(row.impact):"—";
-        return `<td class="${index===model.periods.length-1?"latest":""}"><div class="monthly-rating new-review-rating"><strong title="${ui.esc(detail)}" aria-label="${ui.esc(translate("Nota del mes")+": "+rating+" · "+detail)}">${ui.esc(rating)}</strong>${available?'<small>/ 5</small>':''}</div><div class="new-review-metrics"><div><span>${ui.esc(translate("Valoraciones"))}</span><b title="${ui.esc(volumeDetail)}" aria-label="${ui.esc(translate("Valoraciones")+": "+count+" · "+volumeDetail)}">${ui.esc(count)}</b></div><div><span>${ui.esc(translate("Efecto"))}</span><b class="${tone}" title="${ui.esc(translate("vs. rating previo de la misma ficha"))}" aria-label="${ui.esc(translate("Efecto")+": "+impact+" · "+translate("vs. rating previo de la misma ficha"))}">${ui.esc(impact)}</b></div></div></td>`;
+        return `<td class="${index===model.periods.length-1?"latest":""}"><div class="monthly-rating new-review-rating"><strong title="${ui.esc(detail)}" aria-label="${ui.esc(translate("Nota del mes")+": "+rating+" · "+detail)}">${ui.esc(rating)}</strong>${available?'<small>/ 5</small>':''}</div><div class="new-review-gap-label"${gapLabel?` title="${ui.esc(detail)}"`:''}>${gapLabel?ui.esc(translate(gapLabel)):''}</div><div class="new-review-metrics"><div><span>${ui.esc(translate("Valoraciones"))}</span><b title="${ui.esc(volumeDetail)}" aria-label="${ui.esc(translate("Valoraciones")+": "+count+" · "+volumeDetail)}">${ui.esc(count)}</b></div><div><span>${ui.esc(translate("Efecto"))}</span><b class="${tone}" title="${ui.esc(translate("vs. rating previo de la misma ficha"))}" aria-label="${ui.esc(translate("Efecto")+": "+impact+" · "+translate("vs. rating previo de la misma ficha"))}">${ui.esc(impact)}</b></div></div></td>`;
       };
       const scopeRow=(label,detail="")=>`<tr class="monthly-scope new-review-scope"><th scope="rowgroup" colspan="${model.periods.length}">${ui.esc(label)}${detail?`<small>${ui.esc(detail)}</small>`:""}</th></tr>`;
       return `<div class="new-review-blocks">${model.blocks.map(block=>{
         const showScopes=options.showScopes||block.rows.length>1;
         const total=block.total?`${scopeRow(translate("Total calculable"))}<tr class="new-review-total">${block.total.map((row,index)=>cell(row,index,true)).join("")}</tr>`:"";
         const rows=block.rows.map(row=>{
-          const shared=row.volumeScope==="SHARED_LISTING";
-          const scope=shared?translate(monthlyVoiceScope(row)):row.country;
-          const detail=shared?(row.scopeLabel||(showScopes?row.country:"")):"";
-          return `${showScopes||shared?scopeRow(scope,detail):""}<tr>${row.cells.map((item,index)=>cell(item,index,false)).join("")}</tr>`;
+          return `${showScopes?scopeRow(row.country):""}<tr>${row.cells.map((item,index)=>cell(item,index,false)).join("")}</tr>`;
         }).join("");
         return `<section class="new-review-platform" data-platform="${ui.esc(block.platform)}"><header class="new-review-platform-head"><h4>${ui.esc(block.platform)}</h4><span>${ui.esc(config.storeLabels[block.platform]||block.platform)}</span></header><div class="monthly-matrix-scroll"><table class="monthly-matrix new-review-matrix"><caption>${ui.esc(translate("Nota mensual de las nuevas valoraciones")+" · "+block.platform)}</caption><thead><tr>${header}</tr></thead><tbody>${total}${rows}</tbody></table></div></section>`;
       }).join("")}</div>`;

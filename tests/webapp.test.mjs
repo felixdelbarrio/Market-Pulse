@@ -376,7 +376,7 @@ test("modular client JavaScript compiles and Index composes every layer", () => 
   assert.doesNotMatch(app, /monthly-review-segment/);
   assert.match(evolutionMarkup, /id="review-gap-panel"[\s\S]*id="review-gap-title"[\s\S]*id="review-deltas"/);
   assert.match(evolutionMarkup, /id="evolution-filters"[\s\S]*name="audience"[\s\S]*name="inferGeography"[\s\S]*<\/form>/);
-  assert.match(evolutionMarkup, /id="monthly-matrix"[\s\S]*id="review-deltas"[\s\S]*id="review-examples"[\s\S]*id="new-review-impact"/);
+  assert.match(evolutionMarkup, /id="monthly-matrix"[\s\S]*id="new-review-impact"[\s\S]*id="review-deltas"[\s\S]*id="review-examples"/);
   assert.match(analyticsMarkup, /class="annual-chart-layout">\s*<div id="annual-chart"[^>]*><\/div>\s*<aside id="annual-series"[^>]*><\/aside>/);
   assert.match(analyticsMarkup, /id="review-heatmap"[\s\S]*id="analytics-entity"[\s\S]*id="annual-chart"[\s\S]*id="annual-nps-chart"[\s\S]*id="review-annual"/);
   const charts = fs.readFileSync(new URL("../src/Charts.html", import.meta.url), "utf8");
@@ -702,20 +702,10 @@ test("new-review impact never blends Android, iOS or Huawei and deduplicates a s
     browser.state.country=country;
     browser.monthlyFilters.inferGeography=setting;
     browser.renderNewReviewImpact(month,trends);
-    const row=sheet.rows.find(row=>row[0]===month&&row[2]==="Android");
     assert.equal(sheet.country,country);
     assert.equal(sheet.filters[0][1],month);
-    if(month==="2026-06"){
-      assert.equal(sheet.rows.length,0);
-      assert.doesNotMatch(elements["new-review-impact"].innerHTML,/data-platform="Android"/);
-    }else{
-      assert.equal(row[4],"Ficha Android multipaís");
-      assert.equal(row[8],"N/D");
-      assert.equal(row[7],android(voice(country,setting)).rating);
-      assert.ok(elements["new-review-impact"].innerHTML.includes(row[4]));
-      assert.ok(elements["new-review-impact"].innerHTML.includes(row[10]));
-      assert.equal(sheet.rows.filter(row=>row[2]==="Android").length,2);
-    }
+    assert.equal(sheet.rows.some(row=>row[2]==="Android"),false);
+    assert.doesNotMatch(elements["new-review-impact"].innerHTML,/data-platform="Android"|Ficha Android multipaís/);
   }
 });
 

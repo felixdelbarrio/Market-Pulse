@@ -1211,8 +1211,9 @@ test("metadata refresh preserves the review row and removes only changed reply t
     }
   };
   const properties = { setProperty: (name, value) => changes.set(name, value) };
-  const refresh = metadata => local.refreshMarketsAndroidMetadataPage_(sheet, properties, "org.example",
-    [{ id: "review-123", date: old[6], metadata }]);
+  const listing = {platform: "Android", packageName: "org.example", countryCode: "ES"};
+  const refresh = metadata => local.refreshMarketsReviewMetadataBatch_(sheet, properties, listing,
+    [local.marketsAndroidMetadataObservation_(listing, { id: "review-123", date: old[6], metadata })]).updated;
   assert.equal(refresh({ helpful: 7, author: "" }), 1);
   assert.equal(JSON.parse(row[15]).replyTranslations.en, "Original reply");
   assert.equal(JSON.parse(row[15]).author, "Autor");
