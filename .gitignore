@@ -2,3 +2,4 @@
 .clasp.json
 .work/
 node_modules
+tmp/
