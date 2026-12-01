@@ -9,11 +9,12 @@
     const bindOptional=(id,event,handler)=>$(id)?.addEventListener(event,handler);
     const interfaceCopy={
       "Reseñas: promotores (5 estrellas), neutros (4), detractores (1–3). Los chips son % de reseñas capturadas, no de valoraciones. Se aplican Comentarios e Inferir datos; con No se excluyen las geografías inferidas o validadas.":["Reviews: promoters (5 stars), neutral (4), detractors (1–3). Chips show the share of captured reviews, not all ratings. Reviews and Infer data filters apply; No excludes inferred or validated geographies.", "Yorumlar: destekçiler (5 yıldız), nötr (4), eleştirenler (1–3). Göstergeler tüm puanlamaların değil, toplanan yorumların yüzdesini gösterir. Yorumlar ve Veri çıkarımı filtreleri uygulanır; Hayır, çıkarılan veya doğrulanan coğrafyaları hariç tutar."],
-      "Efecto = nota estimada del mes − rating anterior de la misma ficha (4,78 − 4,14 = +0,64). Positivo: las nuevas valoraciones superan la nota previa. No es el cambio del rating acumulado.":["Impact = estimated monthly score − previous rating of the same listing (4.78 − 4.14 = +0.64). Positive: new ratings exceed the previous score. It is not the change in cumulative rating.", "Etki = tahmini aylık puan − aynı mağaza kaydının önceki puanı (4,78 − 4,14 = +0,64). Pozitifse yeni puanlamalar önceki puanın üstündedir. Birikimli puan değişimi değildir."],
-      "Valoraciones del mes: aumento neto del contador. Nota estimada: rating y volumen de dos cierres consecutivos. Los totales ponderan nota y efecto por el volumen de las fichas independientes calculables.":["Ratings this month: net increase in the counter. Estimated score: rating and volume at two consecutive closes. Totals weight score and impact by the volume of independent listings with valid estimates.", "Aylık puanlamalar: sayaçtaki net artış. Tahmini puan: iki ardışık kapanışın puanı ve hacmi. Toplamlar, hesaplanabilir bağımsız mağaza kayıtlarının hacmiyle ağırlıklandırılır."],
+      "Brecha vs. rating previo: Diferencia entre el rating medio estimado de las valoraciones del mes y el rating acumulado del mes anterior de la misma ficha. Ejemplo: 4,78 − 4,14 = +0,64 puntos. Una brecha positiva favorece la mejora del rating acumulado; no es su variación.":["Gap vs. previous rating: difference between the estimated average score of this month’s ratings and the previous month’s cumulative rating for the same listing. Example: 4.78 − 4.14 = +0.64 points. A positive gap supports an improvement in the cumulative rating; it is not the change in that rating.", "Önceki puana göre fark: ayın puanlamalarının tahmini ortalama puanı ile aynı mağaza kaydının önceki ay birikimli puanı arasındaki fark. Örnek: 4,78 − 4,14 = +0,64 puan. Pozitif fark birikimli puanın iyileşmesini destekler; birikimli puanın değişimi değildir."],
+      "Valoraciones del mes: aumento neto del contador. Su rating medio se estima con los ratings y volúmenes de dos cierres consecutivos, no solo con las reseñas escritas. Los totales se ponderan por las valoraciones de las fichas calculables.":["Ratings this month: net increase in the counter. Their average score is estimated from ratings and counts at two consecutive closes, not just written reviews. Totals are weighted by ratings from calculable listings.", "Aylık puanlamalar: sayaçtaki net artış. Ortalama puan yalnızca yazılı yorumlardan değil, iki ardışık kapanışın puan ve sayılarından tahmin edilir. Toplamlar hesaplanabilir mağaza kayıtlarının puanlama sayısıyla ağırlıklandırılır."],
       "Rating medio: pesos del catálogo; si no hay, volumen; si tampoco hay volumen, media simple. Chips de rating y nota: cambio vs. mes anterior visible.":["Average rating: catalogue weights, then rating volume, then simple average. Rating and estimated-score chips show change from the previous visible month.", "Ortalama puan: önce katalog ağırlıkları, sonra puanlama sayısı, son olarak aritmetik ortalama. Puan ve tahmin göstergeleri önceki görünür aya göre değişimi gösterir."],
       "Cierre mensual: último dato disponible. El mes en curso es provisional; una celda vacía significa sin dato.":["Monthly close: latest available observation. The current month is provisional; a blank means no data.", "Aylık kapanış: son mevcut veri. İçinde bulunulan ay geçicidir; boş hücre veri olmadığını gösterir."],
-      "Histórico hasta el mes seleccionado · rating medio · ratings y valoraciones por market · nota estimada, efecto y distribución de reseñas por plataforma":["History up to the selected month · average rating · store ratings and counts · estimated score, impact and review distribution by platform", "Seçilen aya kadarki geçmiş · ortalama puan · mağaza puanları ve puanlama sayısı · platform bazında tahmini puan, yorum duyarlılığı ve etki"],
+      "Histórico hasta el mes seleccionado · ratings, valoraciones del mes, brecha vs. rating previo y distribución de reseñas por plataforma":["History up to the selected month · ratings, monthly rating counts, gap vs. previous rating and review distribution by platform", "Seçilen aya kadarki geçmiş · platform bazında puanlar, aylık puanlama sayısı, önceki puana göre fark ve yorum dağılımı"],
+      "Reseñas capturadas hasta {date} · cobertura parcial; actualización pendiente.":["Captured reviews through {date} · partial coverage; refresh pending.","Toplanan yorumlar: {date} tarihine kadar · kısmi kapsam; güncelleme bekleniyor."],
       "Reseñas capturadas hasta {date} · actualización pendiente.":["Captured reviews through {date} · refresh pending.","Toplanan yorumlar: {date} tarihine kadar · güncelleme bekleniyor."],
       "Reseñas capturadas hasta {date} · según filtros.":["Captured reviews through {date} · selected filters.", "Toplanan yorumlar: {date} tarihine kadar · seçili filtreler."],
       "Reseñas capturadas":["Captured reviews", "Toplanan yorumlar"],
@@ -47,8 +48,8 @@
       "Nuevas valoraciones":["New ratings","Yeni puanlamalar"],
       "Valoraciones acumuladas":["Cumulative ratings","Birikimli puanlama sayısı"],
       "Rating acumulado":["Cumulative rating","Birikimli puan"],
-      "Efecto vs. rating previo":["Impact vs. previous rating","Önceki puana göre etki"],
-      "Nota estimada del mes":["Estimated monthly score","Tahmini aylık puan"],
+      "Brecha vs. rating previo":["Gap vs. previous rating","Önceki puana göre fark"],
+      "Rating medio de las valoraciones del mes":["Average rating of new monthly ratings","Aylık yeni puanlamaların ortalaması"],
       "Variación frente al mes anterior":["Change from previous month","Önceki aya göre değişim"],
       "Evolución y variación mensual":["Trend and monthly change","Aylık seyir ve değişim"],
       "Histórico hasta el mes seleccionado · rating medio · rating y valoraciones por market · nota estimada del mes · volumen y efecto por plataforma":["History up to the selected month · average rating · store ratings and counts · estimated monthly score · volume and impact by platform","Seçilen aya kadarki geçmiş · ortalama puan · mağaza puanı ve puanlama sayısı · tahmini aylık puan · platforma göre hacim ve etki"],
@@ -344,6 +345,7 @@
       "Reseñas destacadas por nuestros clientes":["Reviews highlighted by our customers","Müşterilerimizin öne çıkardığı yorumlar"],
       "Por market":["By app store","Mağazaya göre"],
       "Ponderado":["Weighted","Ağırlıklı"],
+      "Ranking parcial · datos disponibles":["Partial ranking · available data","Kısmi sıralama · mevcut veriler"],
       "Solo bancos":["Banks only","Yalnızca bankalar"],
       "Fintech y Neobancos":["Fintech and neobanks","Fintek ve neobankalar"],
       "Todo el mercado":["Entire market","Tüm pazar"],
@@ -507,8 +509,8 @@
       "Voz nueva del mes":["New feedback this month","Ayın yeni geri bildirimleri"],
       "Qué nota dejan las nuevas valoraciones":["What score do new ratings give?","Yeni puanlamaların puanı nedir?"],
       "Histórico hasta el cierre seleccionado · rating y reseñas por plataforma":["History through the selected close · ratings and reviews by platform","Seçili kapanışa kadar geçmiş · platforma göre puan ve yorumlar"],
-      "Media ponderada del efecto de las fichas calculables.":["Weighted average impact of calculable listings.","Hesaplanabilir mağaza kayıtlarının ağırlıklı ortalama etkisi."],
-      "Diferencia entre la nota del mes y el rating previo de la misma ficha.":["Difference between the month's rating and the previous rating for the same listing.","Ayın puanı ile aynı mağaza kaydının önceki puanı arasındaki fark."],
+      "Media de las brechas de las fichas calculables, ponderada por sus valoraciones del mes.":["Average gap of calculable listings, weighted by their monthly rating counts.","Hesaplanabilir mağaza kayıtlarının aylık puanlama sayılarıyla ağırlıklandırılmış ortalama farkı."],
+      "Rating medio estimado de las valoraciones del mes menos rating acumulado del mes anterior de la misma ficha.":["Estimated average score of this month’s ratings minus the previous month’s cumulative rating for the same listing.","Ayın puanlamalarının tahmini ortalama puanı eksi aynı mağaza kaydının önceki ay birikimli puanı."],
       "Cómo leerlo":["How to read this","Nasıl okunur"],
       "La nota del mes se calcula con dos cierres acumulados consecutivos. En una ficha Android multipaís, la nota y el efecto corresponden a toda la ficha. El volumen local queda en N/D cuando no puede verificarse o estimarse de forma fiable.":["The monthly rating uses two consecutive cumulative closes. For a multi-country Android listing, the rating and effect apply to the entire listing. Local volume is N/A when it cannot be verified or reliably estimated.","Ayın puanı art arda iki birikimli kapanıştan hesaplanır. Çok ülkeli Android kaydında puan ve etki tüm kayıt için geçerlidir. Güvenilir yerel hacim yoksa N/D gösterilir."],
       "Ficha Android multipaís":["Multi-country Android listing","Çok ülkeli Android kaydı"],
@@ -709,7 +711,7 @@
       return()=>{if(finished)return;finished=true;adminPanelsLoaded.add(panel);update(-1)};
     }
     function callServer(method,argument,snapshotOnly=false){
-      const started=performance.now(), view=state.view, panel=method==="review:analytics"&&["heatmap","indicators","monthly"].includes(argument?.panel)?":"+argument.panel:"", operation=method+panel+(snapshotOnly?":prefetch":"");
+      const started=performance.now(), view=state.view, panel=method==="review:analytics"&&["heatmap","indicators","monthly","voice"].includes(argument?.panel)?":"+argument.panel:"", operation=method+panel+(snapshotOnly?":prefetch":"");
       return new Promise((resolve,reject)=>{
         if(!window.google?.script?.run)return reject(new Error("El dashboard debe abrirse desde el despliegue de Apps Script."));
         activeRpc++;
@@ -1034,9 +1036,9 @@
         [["Mes de cierre",period],["Aplicación",state.evolutionApp],["Plataforma",selection().platform],
           ["Comentarios",reviewFilterLabel("audience",monthlyFilters.audience)],["Inferir datos",reviewFilterLabel("inferGeography",monthlyFilters.inferGeography)],
           ["Ratings: fecha de recopilación",state.meta?.dataDate||""],["Estado de ratings",state.trendsLoading?"Histórico en carga":state.trendsUnavailable?"Histórico incompleto":"Disponible"],
-          ["Reseñas: datos hasta",mix?.asOf||""],["Estado de reseñas",mix?(mix.freshness==="stale"?"Actualización pendiente":points.length?"Disponible":"Sin muestra publicada"):"Pendiente o no disponible"],
+          ["Reseñas: datos hasta",mix?.asOf||""],["Estado de reseñas",mix?(mix.partial?"Cobertura parcial · actualización pendiente":mix.freshness==="stale"?"Actualización pendiente":points.length?"Disponible":"Sin muestra publicada"):"Pendiente o no disponible"],
           ["Base de los porcentajes","Reseñas capturadas, no valoraciones del mes"],
-          ["Efecto","Nota estimada del mes menos rating acumulado anterior"],
+          ["Brecha vs. rating previo","Diferencia entre el rating medio estimado de las valoraciones del mes y el rating acumulado del mes anterior de la misma ficha. Ejemplo: 4,78 − 4,14 = +0,64 puntos. Una brecha positiva favorece la mejora del rating acumulado; no es su variación."],
           ["Variaciones","Mismos chips de la tabla; valores numéricos en puntos"],
           ["Precisión","Datos numéricos originales; porcentajes redondeados a enteros. Celdas vacías = sin dato."]],
         ["Geografía","Plataforma","Ámbito","Indicador","Unidad",...periods],
@@ -1057,7 +1059,7 @@
       const showMix=mix=>{
         const visibleMonths=monthlyVoiceRendered?.periods||[];
         const hasPoints=(mix.points||[]).some(point=>visibleMonths.includes(point.month));
-        note.textContent=translate(mix.freshness==="stale"?"Reseñas capturadas hasta {date} · actualización pendiente.":hasPoints?"Reseñas capturadas hasta {date} · según filtros.":"Sin muestra de reseñas publicada para los meses y filtros visibles.",{date:dateLabel(mix.asOf)});
+        note.textContent=translate(mix.partial?"Reseñas capturadas hasta {date} · cobertura parcial; actualización pendiente.":mix.freshness==="stale"?"Reseñas capturadas hasta {date} · actualización pendiente.":hasPoints?"Reseñas capturadas hasta {date} · según filtros.":"Sin muestra de reseñas publicada para los meses y filtros visibles.",{date:dateLabel(mix.asOf)});
       };
       note.classList.remove("hidden");
       if(before)showMix(before);
@@ -1114,6 +1116,14 @@
       for(const [name,rows] of boardsForExport)setExportSheet("benchmark",name,state.country,filters,
         ["Posición","Aplicación","Rating","Variación a 30 días","Market"],
         D.rankRows(rows).map(row=>[row.computedRank,D.appName(row),row.rating,row.delta30d,row.storeUrl]));
+    }
+    // Shared board for both benchmark modes; keep the rank computation in Domain.
+    function renderPlatformBoard(label,rows,platforms){
+      const ranked=D.rankRows(rows);
+      const complete=ranked.every(row=>row.rankingComplete===true);
+      const detail=complete?(D.config.storeLabels[label]||translate("Por market")):translate("Ranking parcial · datos disponibles");
+      const heading=label==="Ponderado"&&complete?translate("Media ponderada"):detail;
+      return `<section class="platform-board" aria-label="${U.esc(translate(label))}"><header class="platform-head"><strong>${platforms.map(platformIcon).join("")}${U.esc(translate(label))}</strong><span>${U.esc(heading)}</span></header><ol class="rank-list">${ranked.map(renderRankRow).join("")}</ol></section>`;
     }
     function renderRankRow(row){const linked=Boolean(row.storeUrl),tag=linked?"a":"div";return`<li class="rank-item"><${tag} class="rank-row${row.isBbva?" bbva":""}${linked?" market-link":""}"${linked?marketLinkAttributes(row,row.countryCode):""}><span class="rank-number">${row.computedRank??"—"}</span>${appLogo(row)}<div class="app-info"><strong>${U.esc(D.appName(row))}</strong><span>${row.isBbva?"BBVA Empresas":row.segment==="BANK"?"Banca":"Fintech / Neobanco"}</span></div><div class="rank-metric"><strong>${fmt(row.rating,2)}</strong><span class="${row.delta30d>0?"delta-up":row.delta30d<0?"delta-down":""}">${signed(row.delta30d)}</span></div>${linked?`<span class="rank-open" aria-hidden="true"><span>Market</span>${U.icon("external")}</span>`:""}</${tag}></li>`}
     function appLogo(row){const url=state.meta.logos?.[row.appKey];return`<span class="app-logo">${url?`<img src="${U.esc(url)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">`:""}<b>${U.esc(initials(D.appName(row)))}</b></span>`}
@@ -1813,7 +1823,7 @@
       const key=reviewResponseKey(method,scope), hit=reviewResponses.get(key);
       const elapsed=hit?.value===data?Math.max(0,Date.now()-hit.checkedAt):0;
       const expiresAt=Date.now()+Math.max(0,reviewStaleRemaining(timing)-elapsed);
-      const stamp=value=>{const t=getTiming(value);return JSON.stringify([t?.asOf,t?.publishedAt,t?.reviewContract,t?.freshness]);};
+      const stamp=value=>{const t=getTiming(value);return JSON.stringify([t?.asOf,t?.publishedAt,t?.reviewContract,t?.freshness,value?.reviewMix?.coverageKey,value?.reviewMix?.partial]);};
       const original=stamp(data), entry={timer:null,attempts:0};
       reviewFreshnessWatches.set(target,entry);
       const live=()=>reviewFreshnessWatches.get(target)===entry&&current()&&target.isConnected!==false;

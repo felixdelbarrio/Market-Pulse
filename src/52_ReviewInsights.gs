@@ -2041,7 +2041,7 @@ function readMarketsMonthlyReviewMix_(ss, filters, window, timing, snapshotOnly 
       const snapshot = safeJsonParse_(properties[pointer] || 'null');
       if (!snapshot?.hasMonthlyReviewMix || !snapshot.files?.MIX ||
           snapshot.schema !== MARKETS_REVIEW_SNAPSHOT_SCHEMA || snapshot.audienceVersion !== MARKETS_REVIEW_AUDIENCE_VERSION ||
-          !Array.isArray(snapshot.versions) || !/^\d{4}-\d{2}-\d{2}$/.test(snapshot.end) || snapshot.end > today ||
+          !Array.isArray(snapshot.versions) || !/^\d{4}-\d{2}-\d{2}$/.test(snapshot.end) || snapshot.end > today || snapshot.end < window.start ||
           timing.reviewContract !== marketsReviewDigest_(['analytics', snapshot.versions.slice(1)])) continue;
       const fresh = pointer === MARKETS_REVIEW_SNAPSHOT_POINTER && snapshot.end === today &&
         snapshot.versions[0] === (properties.MARKETS_REVIEWS_GENERATION || '');
@@ -2066,34 +2066,234 @@ function readMarketsMonthlyReviewMix_(ss, filters, window, timing, snapshotOnly 
         if (!snapshotOnly && pointer === MARKETS_REVIEW_SNAPSHOT_POINTER) tryQueueMarketsReviewRefresh_(() => queueMarketsReviewSnapshotRefresh_(undefined, undefined, 'analytics', true));
         continue;
       }
-      return { asOf: snapshot.end, start: mix.start, publishedAt: snapshot.publishedAt, freshness: fresh ? 'fresh' : 'stale', ageSeconds: age, staleMaxSeconds: maxAge, points,
+      if (mix.start > window.end) continue;
+      const partial = mix.start > window.start;
+      if (partial && (filters.strictFreshness || age > maxAge)) continue;
+      return { asOf: snapshot.end, start: mix.start, publishedAt: snapshot.publishedAt, freshness: fresh && !partial ? 'fresh' : 'stale', partial, ageSeconds: age, staleMaxSeconds: maxAge, points,
         cacheSource: fromCache ? 'L1' : 'snapshot' };
     }
   } catch (error) { console.warn('Distribución de reseñas no disponible: ' + String(error?.message || error)); }
   return null;
 }
 
-/** No functional blocks, examples, live corpus scan or new materialization.
- * Validate against the same catalogue/audience/geography contract as analytics.
- * A missing shard is pending, not an empty sample or a reason to block ratings.
+/** Recover the compact distribution from already verified analytical partitions
+ * when a deployment/publication has not yet produced MIX. Only one generation
+ * is used; missing partitions never become zero counts. The source covers the
+ * historical window independently of whether the selected month has reviews.
+ * No Sheet scan, taxonomy classification or new persistent materialization.
+ */
+function readMarketsMonthlyReviewMixFromSources_(ss, filters, window, timing, snapshotOnly, properties) {
+  const today = marketsReviewWindow_().end, now = Date.now();
+  const maxAge = marketsReviewStaleMaxSeconds_(properties.MARKETS_REVIEW_STALE_MAX_SECONDS);
+  // Shared cold-read budget across both pointers and all countries/years.
+  // Cache hits do not consume it; never make the idle prewarm read raw shards.
+  const budget = { chars: 8000000, parts: 8, deadline: now + 10000 };
+  const countries = filters.country === 'ALL' ? MARKETS_WEB.countryCodes : [filters.country];
+  for (const pointer of [MARKETS_REVIEW_ANALYTICS_SOURCE_POINTER, MARKETS_REVIEW_ANALYTICS_SOURCE_PREVIOUS]) {
+    const snapshot = safeJsonParse_(properties[pointer] || 'null');
+    const source = snapshot?.analyticsSources;
+    if (!source || snapshot.schema !== MARKETS_REVIEW_SNAPSHOT_SCHEMA ||
+        source.schema !== MARKETS_REVIEW_SOURCE_SCHEMA || !marketsReviewHasGeographyAttribution_(snapshot) ||
+        snapshot.audienceVersion !== MARKETS_REVIEW_AUDIENCE_VERSION || !Array.isArray(snapshot.versions) ||
+        timing.reviewContract !== marketsReviewDigest_(['analytics', snapshot.versions.slice(1)]) ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(snapshot.end || '') || snapshot.end > today ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(source.start || '') || source.end !== snapshot.end ||
+        properties[MARKETS_REVIEW_ANALYTICS_SOURCE_REPAIR] === snapshot.publishedAt) continue;
+    const fresh = pointer === MARKETS_REVIEW_ANALYTICS_SOURCE_POINTER && snapshot.end === today &&
+      snapshot.versions[0] === (properties.MARKETS_REVIEWS_GENERATION || '');
+    const age = (now - Date.parse(snapshot.publishedAt)) / 1000;
+    if (!Number.isFinite(age) || age < 0 || (!fresh && (filters.strictFreshness || age > maxAge))) continue;
+    // Unlike functional analytics, a snapshot ending before the first day of
+    // the selected month can still prove all preceding closed months.
+    const end = [window.end, snapshot.end].sort()[0];
+    const firstFullMonth = source.start.endsWith('-01') ? source.start :
+      new Date(Date.UTC(Number(source.start.slice(0, 4)), Number(source.start.slice(5, 7)), 1)).toISOString().slice(0, 10);
+    const start = [window.start, firstFullMonth].sort().at(-1);
+    if (start > end) continue;
+    const points = [];
+    const covered = [];
+    let partial = start > window.start, readFromSource = false;
+    for (const country of countries) for (let year = Number(start.slice(0, 4)); year <= Number(end.slice(0, 4)); year++) {
+      const range = { start: [start, year + '-01-01'].sort().at(-1), end: [end, year + '-12-31'].sort()[0] };
+      // Voice needs the full six-month window, not analyticsInputStart (recent).
+      const plan = marketsReviewSourcePlan_(snapshot, 'voice', { country }, range);
+      if (!plan) { partial = true; continue; }
+      const key = 'market-review-mix-source-v1:' + marketsReviewDigest_([ss.getId(), snapshot.publishedAt,
+        country, range.start, range.end, plan.parts.map(part => snapshot.files[part.key])]);
+      const mixTiming = {};
+      const cube = readMarketsWebCache_(key, () => {
+        if (snapshotOnly && plan.parts.length) return undefined;
+        if (Date.now() >= budget.deadline || plan.size > budget.chars || plan.parts.length > budget.parts) return undefined;
+        budget.chars -= plan.size; budget.parts -= plan.parts.length;
+        const rows = [];
+        const started = Date.now();
+        for (const part of plan.parts) {
+          if (Date.now() >= budget.deadline) return undefined;
+          const records = readMarketsReviewSnapshotShard_(snapshot, part.key);
+          if (!Array.isArray(records) || records.length !== part.count || records.some(row =>
+            !row || row.countries?.length !== 1 || row.countries[0] !== country ||
+            typeof row.date !== 'string' || row.date < part.first || row.date > part.last ||
+            !Number.isInteger(row.rating) || row.rating < 1 || row.rating > 5 ||
+            !Array.isArray(row.entities) || !row.entities.every(entity => typeof entity === 'string') ||
+            !Array.isArray(row.listings) || !row.listings.every(listing => listing && typeof listing.country === 'string' && typeof listing.entity === 'string') ||
+            typeof row.relevance !== 'string' || typeof row.attributionMethod !== 'string')) {
+            if (pointer === MARKETS_REVIEW_ANALYTICS_SOURCE_POINTER) tryQueueMarketsReviewRefresh_(() => queueMarketsReviewSourceRepair_(snapshot, part.key));
+            return undefined;
+          }
+          for (const row of records) if (row.date >= range.start && row.date <= range.end) rows.push(row);
+        }
+        timing.readMs = (timing.readMs || 0) + Date.now() - started;
+        timing.sourceParts = (timing.sourceParts || 0) + plan.parts.length;
+        const aggregateStarted = Date.now();
+        const value = buildMarketsMonthlyReviewMix_(rows, range.start, range.end);
+        timing.aggregateMs = (timing.aggregateMs || 0) + Date.now() - aggregateStarted;
+        readFromSource = true;
+        return value;
+      }, 6, mixTiming, !snapshotOnly);
+      if (!cube || cube.start !== range.start || cube.end !== range.end) {
+        if (mixTiming.sharedBuildPending) timing.mixBuildPending = true;
+        partial = true; continue;
+      }
+      const selected = selectMarketsMonthlyReviewMix_(cube, filters, range);
+      if (selected === null) { partial = true; continue; }
+      covered.push([country, year]);
+      for (const point of selected) points.push(point);
+    }
+    if (!covered.length || (partial && (snapshotOnly || filters.strictFreshness || age > maxAge))) continue;
+    return { asOf: snapshot.end, start, publishedAt: snapshot.publishedAt,
+      freshness: fresh && !partial ? 'fresh' : 'stale', partial, coverageKey: marketsReviewDigest_(covered), ageSeconds: age, staleMaxSeconds: maxAge, points,
+      cacheSource: readFromSource ? 'analytic-source' : 'L1' };
+  }
+  return null;
+}
+
+/** Last-resort compact aggregate from the real review collection. This is
+ * independent of functional classification/publication. One cache per entity
+ * and calendar quarter (with five months of baseline) is shared by every
+ * geography, platform and filter, including consecutive month selections.
+ * Idle prewarming is cache-only; interactive cold reads are bounded and leased.
+ */
+function readMarketsMonthlyReviewMixFromReviews_(ss, filters, window, timing, cacheOnly, properties, catalog, audience) {
+  // Cover the six-month window for every close in the selected quarter. This
+  // adds at most two calendar months, not a second historical scan on M-1.
+  const [year, month] = filters.analysisMonth.split('-').map(Number);
+  const quarter = Math.floor((month - 1) / 3) * 3;
+  const range = { start: new Date(Date.UTC(year, quarter - 5, 1)).toISOString().slice(0, 10),
+    end: [marketsReviewWindow_().end, new Date(Date.UTC(year, quarter + 3, 0)).toISOString().slice(0, 10)].sort()[0] };
+  const generation = current => [current.MARKETS_REVIEW_SOURCE_GENERATION || current.MARKETS_REVIEWS_GENERATION || '',
+    current.MARKETS_REVIEW_GEOGRAPHY_REVISION || '', current.MARKETS_ANDROID_GEO_SOURCE_REVISION || ''];
+  const identity = generation(properties);
+  const catalogVersion = marketsReviewCatalogVersion_(catalog);
+  const key = 'market-review-mix-direct-v2:' + marketsReviewDigest_([ss.getId(), identity, catalogVersion,
+    MARKETS_REVIEW_AUDIENCE_VERSION, audience.revision, filters.entity, range.start, range.end]);
+  const cacheTiming = {};
+  let built = false;
+  const result = readMarketsWebCache_(key, () => {
+    if (cacheOnly) return undefined;
+    // A failed/oversized read must not create a repeated full-sheet scan for
+    // every click, user or retry. This cooldown is separate from the data cache.
+    let cache;
+    try { cache = CacheService.getScriptCache(); if (cache.get(key + ':retry')) return undefined; } catch (_) {}
+    try {
+      const started = Date.now();
+      const deadline = Math.min(started + 35000, timing.mixDeadline || Infinity);
+      if (started >= deadline) throw Object.assign(new Error('Presupuesto de lectura de distribución.'), { code: 'REVIEW_READ_BUDGET' });
+      const rows = queryMarketsReviews_(ss, { country: 'ALL', platform: 'ALL',
+        voiceMixOnly: true, voiceEntity: filters.entity, deferFunctional: true, deferBlocks: true,
+        includeAudience: true, audienceCatalog: audience, interactive: true, panelLive: true,
+        deadline, timing }, range, false, catalog);
+      if (Date.now() >= deadline) throw Object.assign(new Error('Presupuesto de lectura de distribución.'), { code: 'REVIEW_READ_BUDGET' });
+      // The collection, geography rules and catalogue must still describe the
+      // same records after the read. No partial data is published as complete.
+      const current = PropertiesService.getScriptProperties().getProperties();
+      if (JSON.stringify(generation(current)) !== JSON.stringify(identity) ||
+          marketsReviewCatalogVersion_(readAppCatalog_(ss)) !== catalogVersion ||
+          marketsAudienceCatalog_(ss, true).revision !== audience.revision) {
+        throw Object.assign(new Error('La fuente cambió durante la lectura de distribución.'), { code: 'REVIEW_SOURCE_CHANGED' });
+      }
+      const aggregateStarted = Date.now();
+      const mix = buildMarketsMonthlyReviewMix_(rows, range.start, range.end);
+      // Retain only the selected canonical entity, not texts, identities or
+      // other entities that happen to share the same listing.
+      mix.groups = mix.groups.filter(group => group[2] === filters.entity);
+      timing.aggregateMs = Date.now() - aggregateStarted;
+      built = true;
+      return { mix, builtAt: new Date().toISOString() };
+    } catch (error) {
+      timing.mixDirectReason = error?.code || 'read-failed';
+      console.warn('Distribución directa de reseñas diferida: ' + String(error?.message || error));
+      try { cache?.put(key + ':retry', '1', 90); } catch (_) {}
+      return undefined;
+    }
+  }, 6, cacheTiming, !cacheOnly);
+  if (cacheTiming.sharedBuildPending) timing.mixBuildPending = true;
+  if (!result?.mix || result.mix.start !== range.start || result.mix.end !== range.end ||
+      result.mix.start > window.start || result.mix.end < window.end) return null;
+  const points = selectMarketsMonthlyReviewMix_(result.mix, filters, window);
+  if (points === null) return null;
+  return { asOf: window.end, start: window.start, publishedAt: result.builtAt,
+    freshness: 'fresh', partial: false, ageSeconds: Math.max(0, (Date.now() - Date.parse(result.builtAt)) / 1000),
+    staleMaxSeconds: marketsReviewStaleMaxSeconds_(properties.MARKETS_REVIEW_STALE_MAX_SECONDS),
+    points, cacheSource: built ? 'direct-review' : 'L1' };
+}
+
+/** Prefer the compact shard, then verified analytical partitions, then a
+ * bounded review-only recovery. No functional blocks or examples gate voice.
  */
 function getMarketsMonthlyReviewMixPanel_(ss, filters, window, timing, snapshotOnly) {
   const started = Date.now();
+  // Leave headroom for the browser's 60 s RPC limit, including published paths.
+  timing.mixDeadline = started + 45000;
   const properties = PropertiesService.getScriptProperties().getProperties();
-  const versions = marketsReviewVersions_(properties, marketsReviewCatalogVersion_(readAppCatalog_(ss)), undefined, marketsAudienceCatalog_(ss).revision);
+  const catalog = readAppCatalog_(ss), audience = marketsAudienceCatalog_(ss);
+  const versions = marketsReviewVersions_(properties, marketsReviewCatalogVersion_(catalog), undefined, audience.revision);
   timing.reviewContract = marketsReviewDigest_(['analytics', versions.slice(1)]);
-  const mix = readMarketsMonthlyReviewMix_(ss, filters, window, timing, snapshotOnly, properties);
+  const publishedMix = readMarketsMonthlyReviewMix_(ss, filters, window, timing, snapshotOnly, properties);
+  let mix = publishedMix;
+  // Reuse a direct compact recovery before reading historical source shards.
+  // A fresh empty published sample is valid, not a reason to scan the Sheet.
+  const needsRecovery = value => !value || value.partial || (value.freshness === 'stale' && !value.points.length);
+  if (needsRecovery(mix)) {
+    const cached = readMarketsMonthlyReviewMixFromReviews_(ss, filters, window, timing, true, properties, catalog, audience);
+    if (cached) mix = cached;
+  }
+  if (needsRecovery(mix)) {
+    try {
+      const recovered = readMarketsMonthlyReviewMixFromSources_(ss, filters, window, timing, snapshotOnly || Boolean(timing.mixBuildPending), properties);
+      if (recovered && (!mix || !recovered.partial)) mix = recovered;
+    } catch (error) { console.warn('Fuente de distribución de reseñas no disponible: ' + String(error?.message || error)); }
+  }
+  // Do not block an already usable historical distribution on a live read.
+  // But if both published paths fail (or only return an incomplete empty
+  // sample), recover real counts without waiting for the functional publisher.
+  if (!snapshotOnly && !timing.mixBuildPending && (!mix || (needsRecovery(mix) && !mix.points.length))) {
+    const recovered = readMarketsMonthlyReviewMixFromReviews_(ss, filters, window, timing, false, properties, catalog, audience);
+    if (recovered) mix = recovered;
+  }
   if (mix) {
     const { points, ...publication } = mix;
-    if (!snapshotOnly && mix.freshness === 'stale') tryQueueMarketsReviewRefresh_(() => queueMarketsReviewSnapshotRefresh_(undefined, undefined, 'analytics'));
-    return { reviewMix: mix, timing: { ...timing, ...publication, durationMs: Date.now() - started } };
+    // A cold recovery requests the ordinary publisher once. Reading the fresh
+    // compact fallback for a different filter must not enqueue new work.
+    if (!snapshotOnly && !timing.mixBuildPending && (mix.freshness === 'stale' ||
+        (mix !== publishedMix && mix.cacheSource !== 'L1'))) {
+      tryQueueMarketsReviewRefresh_(() => queueMarketsReviewSnapshotRefresh_(undefined, undefined, 'analytics'));
+    }
+    const source = mix.cacheSource === 'L1' ? 'cache' : mix.cacheSource === 'direct-review' ? 'sheet' : 'snapshot';
+    delete timing.mixDeadline;
+    const result = { reviewMix: mix, timing: { ...timing, ...publication, source, durationMs: Date.now() - started } };
+    console.log(JSON.stringify({ operation: 'review-voice', source, outcome: 'available', points: points.length,
+      asOf: mix.asOf, partial: mix.partial, durationMs: result.timing.durationMs }));
+    return result;
   }
   if (snapshotOnly) return null;
   if (filters.strictFreshness) throw marketsReviewPendingError_('La distribución de reseñas se está publicando.');
-  // A contended cache fill is not a reason to rebuild the snapshot.
   if (!timing.mixBuildPending) tryQueueMarketsReviewRefresh_(() => queueMarketsReviewSnapshotRefresh_(undefined, undefined, 'analytics'));
+  const pendingReason = timing.mixBuildPending ? 'shared-build' : 'publication';
+  delete timing.mixDeadline;
+  console.log(JSON.stringify({ operation: 'review-voice', outcome: 'pending', reason: pendingReason,
+    directReason: timing.mixDirectReason || '', durationMs: Date.now() - started }));
   return { reviewPending: true, retryAfterMs: timing.mixBuildPending ? 5000 : 30000,
-    pendingReason: timing.mixBuildPending ? 'shared-build' : 'publication', timing: { ...timing, durationMs: Date.now() - started } };
+    pendingReason, timing: { ...timing, durationMs: Date.now() - started } };
 }
 
 function summarizeMarketsReviewAnalytics_(rows, topics, filters, window, annual = window, monthlyOnly = false) {
