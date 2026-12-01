@@ -609,3 +609,37 @@ test('featured rendering preserves original text, title-only reviews and explici
     assert.ok(!html.includes('<customer>'));
   }
 });
+
+test('newsletter stars match Web App segments and design tokens, including the final email color treatment', () => {
+  const { api } = featuredNewsletterFixture();
+  vm.runInContext(fs.readFileSync(new URL('../src/50_Alerts.gs', import.meta.url), 'utf8'), api);
+  const css = fs.readFileSync(new URL('../src/DesignSystem.html', import.meta.url), 'utf8');
+  const segments = vm.runInContext('MARKETS_DEFAULT_REVIEW_SEGMENTS', api);
+  const tokens = { DETRACTOR: 'alert', NEUTRAL: 'warning', PROMOTER: 'positive' };
+  const row = { app: 'BBVA', platform: 'Android', date: '2026-11-19', helpful: 4, original: 'Review', reply: 'Reply' };
+  for (const language of ['es', 'en', 'tr']) for (const rating of [1, 2, 3, 4, 5]) {
+    const segment = segments.find(group => group.stars.includes(rating));
+    const color = css.match(new RegExp('--color-primary-text-' + tokens[segment.id] + ':(#[0-9a-f]{6});', 'i'))[1];
+    const stars = '★'.repeat(rating) + '☆'.repeat(5 - rating);
+    const model = { language, featuredReviews: { MX: [{ ...row, rating }] } };
+    const html = api.protectMarketsEmailColors_(api.renderMarketsNewsletterFeatured_(model, 'MX'));
+    const plain = api.marketsNewsletterFeaturedPlain_(model);
+    const label = { es: `${rating} de 5 estrellas`, en: `${rating} out of 5 stars`, tr: `5 üzerinden ${rating} yıldız` }[language];
+    const marker = html.match(/<span role="img"[^>]*>[^<]*<\/span>/)[0];
+    assert.ok(marker.includes('aria-label="' + label + '"'));
+    assert.ok(marker.toLowerCase().includes('color:' + color.toLowerCase() + ';'));
+    assert.ok(marker.endsWith('>' + stars + '</span>'));
+    assert.ok(html.includes('2026-11-19') && html.includes('4 votos útiles'));
+    assert.ok(html.includes('Review') && html.includes('Reply'));
+    assert.ok(plain.includes(stars));
+    assert.doesNotMatch(html, new RegExp('>' + rating + '/5'));
+    assert.doesNotMatch(plain, new RegExp('\\b' + rating + '/5'));
+  }
+  for (const rating of [undefined, null, '', '4', 0, 6, 2.5, NaN, Infinity]) {
+    const model = { language: 'es', featuredReviews: { MX: [{ ...row, rating }] } };
+    const html = api.renderMarketsNewsletterFeatured_(model, 'MX');
+    assert.match(html, /aria-label="Sin valoración"[^>]*>—<\/span>/);
+    assert.doesNotMatch(html, /[★☆]/);
+    assert.ok(api.marketsNewsletterFeaturedPlain_(model).includes(' · — · '));
+  }
+});
