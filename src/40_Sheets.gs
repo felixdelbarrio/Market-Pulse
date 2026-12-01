@@ -13,7 +13,8 @@ function workbookDefinitions_() {
     [MARKETS_CONFIG.sheets.alerts, MARKETS_CONFIG.headers.alerts],
     [MARKETS_CONFIG.sheets.alertPreferences, MARKETS_CONFIG.headers.alertPreferences],
     [MARKETS_CONFIG.sheets.runs, MARKETS_CONFIG.headers.runs],
-    [MARKETS_CONFIG.sheets.usage, MARKETS_CONFIG.headers.usage]
+    [MARKETS_CONFIG.sheets.usage, MARKETS_CONFIG.headers.usage],
+    [MARKETS_CONFIG.sheets.metadataAudit, MARKETS_CONFIG.headers.metadataAudit]
   ];
 }
 

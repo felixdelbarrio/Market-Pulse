@@ -3,6 +3,7 @@ const MARKETS_STORAGE_DEFAULTS = Object.freeze({
   executions: '1KZAZKCJnDM8KhXlVd2RK7CsfHTBFcasc',
   backups: '1iU5uOmK5bR2RPodxbwCxDkzSkIbWJ-2d',
   captures: '1Pkd_EHftNWYBeb5ren_n-UQlJIG3LZTm',
+  reconciliation: '1mMSGvTr2SmBqQOxhThHfkDznJOlpGl4v',
   alerts: '17Efjh8-PLL1-TiilfRBLXpbZ3AO1L6jM',
   experience: '1CHGxHEF4KBhiLI7PA0cGrorp7y0zUrfG'
 });
@@ -82,7 +83,8 @@ const MARKETS_MAINTENANCE_PROPERTY = 'MARKETS_REVIEW_MAINTENANCE';
 const MARKETS_LOG_RETENTION = 'MARKETS_LOG_RETENTION_DAYS';
 
 function marketsLogRetentionDays_(properties) {
-  return Number(properties.getProperty(MARKETS_LOG_RETENTION)) || 15;
+  const days = Number(properties.getProperty(MARKETS_LOG_RETENTION));
+  return Number.isInteger(days) && days >= 1 && days <= 3650 ? days : 15;
 }
 
 function advanceMarketsReviewMaintenance_(now = new Date(), manual = false) {
@@ -126,26 +128,46 @@ function advanceMarketsReviewMaintenance_(now = new Date(), manual = false) {
 }
 
 /** Archive complete rows, verify Drive content, then remove the unchanged prefix. */
+function marketsOperationalLogPlans_(properties, now) {
+  const cutoff = now.getTime() - marketsLogRetentionDays_(properties) * 86400000;
+  // Adoption KPIs use the current calendar year and a rolling 30-day window.
+  // Preserve one extra day at the year boundary for the configured timezone.
+  const year = Number(Utilities.formatDate(now, MARKETS_CONFIG.timeZone, 'yyyy'));
+  const usageCutoff = Math.min(cutoff, Date.UTC(year, 0, 1) - 86400000, now.getTime() - 30 * 86400000);
+  const metadataPending = ['MARKETS_PLAY_METADATA_REFRESH', 'MARKETS_IOS_METADATA_REFRESH']
+    .some(key => safeJsonParse_(properties.getProperty(key))?.pendingAudit);
+  return [
+    { table: 'runs', folder: 'executions', dateHeader: 'STARTED_AT', cutoff, minRetained: 14, batchSize: 100 },
+    { table: 'fetchLog', folder: 'captures', dateHeader: 'FETCHED_AT', cutoff, minRetained: 600, batchSize: 2000 },
+    { table: 'usage', folder: 'telemetry', dateHeader: 'TIMESTAMP', cutoff: usageCutoff, batchSize: 1000 },
+    // Never archive a potentially committed row while a metadata journal awaits readback.
+    ...(!metadataPending ? [{ table: 'metadataAudit', folder: 'reconciliation', dateHeader: 'TIMESTAMP', cutoff, batchSize: 1000 }] : [])
+  ];
+}
+
 function archiveMarketsOperationalLogs_(ss, properties, now) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) throw new Error('Los registros están en uso. Se reintentará el archivado.');
   try {
-    const cutoff = now.getTime() - marketsLogRetentionDays_(properties) * 86400000;
     const folders = marketsStorageFolders_(properties);
     let archived = 0;
-    for (const [table, folderKind] of [['runs', 'executions'], ['usage', 'telemetry'], ['fetchLog', 'captures']]) {
-      const name = MARKETS_CONFIG.sheets[table], headers = MARKETS_CONFIG.headers[table];
-      if (!ss.getSheetByName(name)) continue;
+    for (const plan of marketsOperationalLogPlans_(properties, now)) {
+      const name = MARKETS_CONFIG.sheets[plan.table], headers = MARKETS_CONFIG.headers[plan.table];
+      if (!name || !ss.getSheetByName(name)) continue;
       const sheet = requireCurrentSheetContract_(ss, name, headers);
-      archived += archiveMarketsLogPrefix_(ss, sheet, headers, folders[folderKind], cutoff, properties, now);
+      archived += archiveMarketsLogPrefix_(ss, sheet, headers, folders[plan.folder], plan.cutoff, properties, now, plan);
     }
     return archived;
   } finally { lock.releaseLock(); }
 }
 
-function archiveMarketsLogPrefix_(ss, sheet, headers, folderId, cutoff, properties, now) {
+function archiveMarketsLogPrefix_(ss, sheet, headers, folderId, cutoff, properties, now, options = {}) {
   const name = sheet.getName(), width = headers.length, key = 'MARKETS_FULL_LOG_ARCHIVE:' + name;
   const previous = safeJsonParse_(properties.getProperty(key));
+  const timestampIndex = options.dateHeader ? headers.indexOf(options.dateHeader) : 0;
+  if (timestampIndex < 0) throw new Error('Columna de fecha ausente en ' + name);
+  const minRetained = options.minRetained || 0, batchSize = options.batchSize || 100;
+  const eligibleDate = row => Boolean(row[timestampIndex]) && new Date(row[timestampIndex]).getTime() < cutoff;
   const total = sheet.getLastRow() - 1;
   const read = count => sheet.getRange(2, 1, count, width).getValues();
   let checkpoint = previous, material;
@@ -154,15 +176,16 @@ function archiveMarketsLogPrefix_(ss, sheet, headers, folderId, cutoff, properti
     if (marketsReviewDigest_(material) !== checkpoint.digest) throw new Error('El archivo previo cambió: ' + name);
     const before = JSON.stringify(JSON.parse(material).rows[0]);
     const current = total > 0 ? JSON.stringify(read(1)[0]) : 'null';
-    if (total === checkpoint.total - checkpoint.count && current !== before && current === checkpoint.nextRow) {
+    if (total >= checkpoint.total - checkpoint.count && current !== before && current === checkpoint.nextRow) {
       properties.deleteProperty(key);
       return 0;
     }
   } else {
-    const rows = total > 0 ? read(Math.min(total, 101)) : [];
+    const count = Math.min(batchSize, Math.max(0, total - minRetained));
+    const rows = count ? read(Math.min(total, count + 1)) : [];
     const eligible = [];
-    for (const row of rows.slice(0, 100)) {
-      if (!(new Date(row[0]).getTime() < cutoff) || !row[0]) break;
+    for (const row of rows.slice(0, count)) {
+      if (!eligibleDate(row)) break;
       eligible.push(row);
     }
     if (!eligible.length) return 0;
@@ -182,6 +205,11 @@ function archiveMarketsLogPrefix_(ss, sheet, headers, folderId, cutoff, properti
       JSON.stringify(read(checkpoint.count)) !== JSON.stringify(payload.rows) ||
       JSON.stringify(total > checkpoint.count ? sheet.getRange(checkpoint.count + 2, 1, 1, width).getValues()[0] : null) !== checkpoint.nextRow) {
     throw new Error('El origen cambió durante el archivado: ' + name);
+  }
+  // A checkpoint from an older retention policy cannot remove newly protected data.
+  if (total - checkpoint.count < minRetained || !payload.rows.every(eligibleDate)) {
+    properties.deleteProperty(key);
+    return 0;
   }
   sheet.deleteRows(2, checkpoint.count);
   SpreadsheetApp.flush();

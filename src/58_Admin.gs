@@ -425,7 +425,7 @@ function getMarketsBusinessCatalog(section, language) {
     }
     case 'retention':
       return table(['Parámetro', 'Valor', 'Descripción'], [
-        [MARKETS_LOG_RETENTION, marketsLogRetentionDays_(PropertiesService.getScriptProperties()), 'Días antes de archivar registros operativos']
+        [MARKETS_LOG_RETENTION, marketsLogRetentionDays_(PropertiesService.getScriptProperties()), 'Días antes de archivar registros operativos y conciliaciones; se conservan el año en curso y los últimos 30 días de telemetría y la cola reciente de ejecuciones/capturas']
       ], 'retention');
     case 'languages':
       return table(['Idioma', 'Uso'], ['es', 'en', 'tr'].map(lang => [lang, 'Interfaz, traducciones de reseñas y newsletter']));

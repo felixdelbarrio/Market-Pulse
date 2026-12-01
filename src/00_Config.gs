@@ -12,7 +12,7 @@ var MARKETS_CONFIG = Object.freeze({
     control: 'CONTROL', catalog: 'APP_CATALOG', ratings: 'RATINGS',
     competition: 'DASHBOARD_COMPETITION', trends: 'DASHBOARD_TRENDS', fetchLog: 'FETCH_LOG',
     alerts: 'ALERT_LOG', alertPreferences: 'ALERT_SUBSCRIPTIONS', runs: 'RUN_LOG',
-    usage: 'USAGE_LOG'
+    usage: 'USAGE_LOG', metadataAudit: 'MARKET_REVIEW_AUDIT'
   }),
   headers: Object.freeze({
     control: Object.freeze(['PARAMETER', 'VALUE', 'DESCRIPTION']),
@@ -64,6 +64,13 @@ var MARKETS_CONFIG = Object.freeze({
       'ROWS_UPSERTED', 'ALERTS_CREATED', 'DURATION_MS', 'DETAIL', 'SCORECARD_ROWS', 'TREND_ROWS',
       'COMPETITION_ROWS', 'FRESH_APPS', 'WEIGHT_CONFIG_STATUS', 'ALERT_SUBSCRIBERS', 'EMAILS_SENT',
       'ALERT_DELIVERY_STATUS', 'ALERT_DELIVERY_DETAIL'
+    ]),
+    metadataAudit: Object.freeze([
+      'TIMESTAMP', 'AUDIT_ID', 'RUN_ID', 'RUN_DAY', 'PLATFORM', 'APP_KEY', 'COUNTRY_CODE',
+      'STATUS', 'FROM_PAGE', 'TO_PAGE', 'WINDOW_PAGES', 'WINDOW_STATUS', 'UPDATED', 'AFFECTED_MONTHS',
+      'CHECKED', 'MATCHED', 'STOREFRONT_MATCHED', 'MISSING', 'OUTDATED', 'CONFLICTS', 'DUPLICATES',
+      'MISSING_STOREFRONT', 'INVALID_METADATA', 'REJECTED', 'EMPTY_PAGES', 'PAGINATION_WARNINGS',
+      'LIMITED_LISTINGS', 'FAILED_LISTINGS'
     ]),
     usage: Object.freeze([
       'TIMESTAMP', 'USER_EMAIL', 'SESSION_ID', 'EVENT_TYPE', 'VIEW', 'ACTION', 'DETAIL',

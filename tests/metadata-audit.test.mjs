@@ -19,7 +19,25 @@ const row=(app,id,extra={})=>{
 const androidReview=(id,extra={})=>({id,date,rating:4,text:`Review ${id}`,metadata:{helpful:1},...extra});
 function fixture(rows=[],listings=[android,ios]){
   const values=clone(rows),store=new Map(),reads=[],writes=[],invalidations=[],logs=[];
-  let locked=true, owner=true, failWrite=false;
+  let locked=true, owner=true, failWrite=false, failAudit='', uuid=0, auditExists=false;
+  const auditRows=[];
+  const auditSheet={getName:()=> 'MARKET_REVIEW_AUDIT', getLastRow:()=>auditRows.length,
+    getLastColumn:()=>auditRows[0]?.length||0, getMaxRows:()=>1000, getMaxColumns:()=>40,
+    getRange(start,column,height=1,width=1){
+      const range={setNumberFormat(){return this;},
+        getValues(){return Array.from({length:height},(_,i)=>Array.from({length:width},(_,j)=>auditRows[start-1+i]?.[column-1+j]??''));},
+        setValues(data){
+          if(start>1&&failAudit==='before')throw Error('audit write failed');
+          for(let i=0;i<data.length;i++)auditRows[start-1+i]=data[i].map(value=>typeof value==='string'?value.replace(/^'/,''):value);
+          if(start>1&&failAudit==='after')throw Error('audit write uncertain');
+          return this;
+        },
+        createTextFinder(value){return {matchEntireCell(){return this;},matchCase(){return this;},findAll(){
+          return auditRows.slice(start-1,start-1+height).flatMap((r,i)=>r[column-1]===value?[{getRow:()=>start+i}]:[]);
+        }}}};return range;
+    }};
+  const ss={getSheetByName:name=>name==='MARKET_REVIEW_AUDIT'&&auditExists?auditSheet:null,
+    insertSheet(name){assert.equal(name,'MARKET_REVIEW_AUDIT');auditExists=true;return auditSheet;}};
   const properties={getProperty:k=>store.get(k)??null,setProperty:(k,v)=>store.set(k,String(v)),deleteProperty:k=>store.delete(k),getProperties:()=>Object.fromEntries(store)};
   const sheet={getLastRow:()=>values.length+1,getRange:(start,column,height=1,width=1)=>({
     getValues(){reads.push([start,column,height,width]);return values.slice(start-2,start-2+height).map(r=>r.slice(column-1,column-1+width));},
@@ -27,15 +45,15 @@ function fixture(rows=[],listings=[android,ios]){
   })};
   const api=vm.createContext({console:{log:v=>logs.push(JSON.parse(v)),warn:()=>{}},MARKETS_CONFIG:{timeZone:'Europe/Madrid'},
     safeJsonParse_:s=>{try{return JSON.parse(s)}catch{return null;}},trimString_:v=>String(v??'').trim(),errorToString_:e=>e.message,
-    Utilities:{formatDate:(v,_zone,pattern)=>pattern==='HH:mm'?'19:00':v.toISOString().slice(0,10),getUuid:()=> 'geo-revision'},
+    Utilities:{formatDate:(v,_zone,pattern)=>pattern==='HH:mm'?'19:00':v.toISOString().slice(0,10),getUuid:()=> 'audit-run-'+(++uuid)},
     LockService:{getUserLock:()=>({tryLock:()=>locked,releaseLock(){}}),getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
     PropertiesService:{getScriptProperties:()=>properties},SpreadsheetApp:{flush(){}},Session:{getEffectiveUser:()=>({getEmail:()=> 'owner@example.test'})}});
-  for(const f of ['54_Reviews','53_PlayReviews','51_ReviewOperations'])vm.runInContext(fs.readFileSync(new URL(`../src/${f}.gs`,import.meta.url),'utf8'),api);
-  Object.assign(api,{openMarketsSpreadsheet_:()=>({}),marketsReviewSheet_:()=>sheet,marketsReviewWidth_:()=>16,
+  for(const f of ['00_Config','40_Sheets','54_Reviews','53_PlayReviews','51_ReviewOperations'])vm.runInContext(fs.readFileSync(new URL(`../src/${f}.gs`,import.meta.url),'utf8'),api);
+  Object.assign(api,{openMarketsSpreadsheet_:()=>ss,applyTableStyle_(){},marketsReviewSheet_:()=>sheet,marketsReviewWidth_:()=>16,
     marketsReviewRecoveryListings_:()=>listings,marketsReviewDigest_:v=>createHash('sha256').update(JSON.stringify(v)).digest('hex'),
     advanceMarketsReviewGeneration_:(_p,source=false)=>invalidations.push(source),normalizeEmailForComparison_:String,
     requireMarketsReviewOwner_:()=>{if(!owner)throw Error('Acceso denegado');return {email:'owner@example.test'};}});
-  return {api,properties,store,sheet,values,reads,writes,invalidations,logs,lock:value=>locked=value,owner:value=>owner=value,failWrite:value=>failWrite=value,
+  return {api,properties,store,sheet,values,reads,writes,invalidations,logs,auditRows,failAudit:value=>failAudit=value,lock:value=>locked=value,owner:value=>owner=value,failWrite:value=>failWrite=value,
     state:platform=>JSON.parse(store.get(platform==='Android'?'MARKETS_PLAY_METADATA_REFRESH':'MARKETS_IOS_METADATA_REFRESH')||'null')};
 }
 
@@ -77,6 +95,7 @@ test('Android batches three already configured pages, scans keys once, does not 
   assert.equal(f.reads.filter(r=>r[3]===1).length,1);assert.deepEqual(f.invalidations,[]);
   assert.equal(f.api.advanceMarketsAndroidMetadata_(now),false);assert.equal(calls.length,3);
   assert.equal(f.api.advanceMarketsAndroidMetadata_(now,true),true);assert.equal(calls.length,6);
+  assert.equal(f.auditRows.length,3);assert.notEqual(f.auditRows[1][2],f.auditRows[2][2]);
   assert.equal(f.store.get('MARKETS_PLAY_REVIEW|com.example.app|ES'),'ordinary');assert.equal(f.store.get('MARKETS_PLAY_REFRESH|com.example.app|ES'),'refresh');
 });
 
@@ -139,7 +158,8 @@ test('administration renders separate real progress bars and flags audit finding
   assert.match(root.innerHTML,/Refresco de metadatos iOS/);assert.match(root.innerHTML,/Refresco de metadatos Android/);
   assert.match(root.innerHTML,/<progress value="2" max="4" aria-label="Refresco de metadatos iOS"/);
   assert.match(root.innerHTML,/1 no persistidas/);assert.match(root.innerHTML,/data-run-job="iosMetadata"/);
-  assert.match(root.innerHTML,/Los hallazgos no se reparan automáticamente/);
+  assert.match(root.innerHTML,/6\/7 observaciones localizadas/);
+  assert.doesNotMatch(root.innerHTML,/Los hallazgos no se reparan automáticamente|Último escaparate|Último hallazgo|metadata-audit/);
 });
 
 test('a permanently unavailable listing is reported as partial and never blocks the next listing',()=>{
@@ -152,6 +172,8 @@ test('a permanently unavailable listing is reported as partial and never blocks 
   assert.equal(f.state('iOS').done,1);assert.equal(f.state('iOS').audit.failedListings,1);assert.equal(f.state('iOS').complete,false);
   assert.equal(f.api.advanceMarketsIosMetadata_(now),true);assert.equal(f.state('iOS').done,2);assert.equal(f.state('iOS').complete,true);
   assert.equal(f.state('iOS').lastFinding.appKey,ios.appKey);
+  const failure=Object.fromEntries(f.auditRows[0].map((h,i)=>[h,f.auditRows[1][i]]));
+  assert.equal(failure.STATUS,'LISTING_FAILED');assert.equal(failure.FAILED_LISTINGS,1);assert.equal(failure.WINDOW_STATUS,'UNAVAILABLE');
 });
 
 test('storefront reconciliation distinguishes globally stored IDs from territorial evidence and reports bounded coverage',()=>{
@@ -171,4 +193,27 @@ test('one unified monthly voice section precedes the review gaps',()=>{
   assert.equal((html.match(/id="monthly-matrix"/g)||[]).length,1);
   assert.doesNotMatch(html,/class="section panel new-review-panel"|id="new-review-impact"/);
   assert.match(html,/<\/section>\s*<section id="review-gap-panel"/);
+});
+
+
+test('audit sheet records bounded observations and replay is idempotent after either side of an uncertain write',()=>{
+  for(const failure of ['before','after']){
+    const f=fixture([row(ios,'private-review-id')]);let calls=0;
+    f.api.fetchMarketsIosReviewPage_=()=>{calls++;return {rows:[row(ios,'private-review-id'),row(ios,'absent-review-id')],more:false};};
+    f.failAudit(failure);
+    assert.throws(()=>f.api.advanceMarketsIosMetadata_(now),/audit write/);
+    assert.equal(f.state('iOS').complete,false);assert.equal(f.state('iOS').done,1);assert.ok(f.state('iOS').pendingAudit);
+    const pending=clone(f.state('iOS').pendingAudit);
+    const publicStatus=f.api.marketsAdminReviewOperations_('owner@example.test').iosMetadata;
+    assert.equal(publicStatus.pendingAudit,undefined);assert.equal(publicStatus.lastFinding,undefined);assert.equal(publicStatus.lastStorefront,undefined);
+    f.failAudit('');
+    assert.equal(f.api.advanceMarketsIosMetadata_(now),true);
+    assert.equal(calls,1);assert.equal(f.auditRows.length,2);
+    assert.deepEqual(clone(f.auditRows[1]),pending);assert.equal(f.state('iOS').pendingAudit,undefined);assert.equal(f.state('iOS').complete,true);
+    const entry=Object.fromEntries(f.auditRows[0].map((h,i)=>[h,f.auditRows[1][i]]));
+    assert.equal(entry.CHECKED,2);assert.equal(entry.MATCHED,1);assert.equal(entry.MISSING,1);
+    assert.equal(entry.WINDOW_STATUS,'END_OF_FEED');assert.equal(entry.FROM_PAGE,1);assert.equal(entry.TO_PAGE,1);
+    assert.doesNotMatch(JSON.stringify(entry),/private-review-id|absent-review-id|Review private|Author|Reply/);
+    assert.equal(f.api.advanceMarketsIosMetadata_(now),false);assert.equal(calls,1);
+  }
 });
