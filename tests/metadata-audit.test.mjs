@@ -162,7 +162,13 @@ test('storefront reconciliation distinguishes globally stored IDs from territori
   assert.equal(state.lastStorefront.storefrontMatched,1);assert.equal(state.lastStorefront.missingStorefront,1);assert.equal(state.lastStorefront.missing,1);
   assert.equal(state.lastStorefront.completeWindow,true);assert.equal(state.lastStorefront.country,'ES');
 });
-test('voice section directly follows monthly pulse',()=>{
+test('one unified monthly voice section precedes the review gaps',()=>{
   const html=fs.readFileSync(new URL('../src/Index.html',import.meta.url),'utf8');
-  assert.match(html,/class="section panel monthly-pulse-panel"[^\n]*<\/section>\s*<section class="section panel new-review-panel"/);
+  const section=html.match(/<section class="section panel monthly-pulse-panel"[\s\S]*?<\/section>/)?.[0];
+  assert.ok(section);
+  assert.match(section,/id="monthly-pulse-title">Voz nueva mes a mes/);
+  assert.match(section,/id="monthly-matrix"/);
+  assert.equal((html.match(/id="monthly-matrix"/g)||[]).length,1);
+  assert.doesNotMatch(html,/class="section panel new-review-panel"|id="new-review-impact"/);
+  assert.match(html,/<\/section>\s*<section id="review-gap-panel"/);
 });

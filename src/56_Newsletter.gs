@@ -510,13 +510,15 @@ function loadMarketsNewsletterFeatured_(ss, catalog, period, historical = false)
   const properties = PropertiesService.getScriptProperties(), captured = properties.getProperties();
   const catalogVersion = marketsReviewCatalogVersion_(catalog), versions = marketsReviewVersions_(captured, catalogVersion);
   const scope = { period: historical ? 'history' : period };
-  const key = marketsReviewCacheKey_(ss, 'newsletter-featured', scope, {}, versions);
+  // Invalidate only featured results cached before sparse-row hydration was fixed.
+  const key = marketsReviewCacheKey_(ss, 'newsletter-featured-v2', scope, {}, versions);
   return readMarketsWebCache_(key, () => {
     const snapshot = safeJsonParse_(captured[MARKETS_REVIEW_SNAPSHOT_POINTER] || 'null');
     if (snapshot?.schema === MARKETS_REVIEW_SNAPSHOT_SCHEMA && Array.isArray(snapshot.versions) &&
         JSON.stringify(marketsReviewVersionsWithoutAudience_(snapshot.versions)) === JSON.stringify(versions)) {
       const rows = readMarketsReviewSnapshotShard_(snapshot, 'ALL')?.['featured:ALL:' + scope.period];
-      if (rows && (!historical || rows.length)) return rows;
+      if (Array.isArray(rows) && rows.every(row => row && Object.hasOwn(row, 'original')) &&
+          (!historical || rows.length)) return rows;
     }
     const [year, month] = period.split('-').map(Number);
     const window = historical ? null : { start: period + '-01', end: new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10) };
@@ -541,6 +543,26 @@ function selectMarketsNewsletterFeatured_(rows, preferences) {
   return groups;
 }
 
+/** Prefer a real review in the requested language, never the bank's reply. */
+function marketsNewsletterFeaturedText_(row, language = 'es') {
+  const text = trimString_(row.translations?.[language]) || trimString_(row.original) || trimString_(row.text);
+  if (text || trimString_(row.title)) return text;
+  return ({ es: 'Texto de la reseña no disponible.', en: 'Review text unavailable.',
+    tr: 'Yorum metni mevcut değil.' })[language] || 'Texto de la reseña no disponible.';
+}
+
+/** Match the Web App's review segments and DesignSystem text colors. */
+function marketsNewsletterReviewStars_(rating, language = 'es') {
+  const valid = Number.isInteger(rating) && rating >= 1 && rating <= 5;
+  if (!valid) return { stars: '—', color: '#46536D', label: ({ es: 'Sin valoración',
+    en: 'Rating unavailable', tr: 'Puan mevcut değil' })[language] || 'Sin valoración' };
+  const segment = MARKETS_DEFAULT_REVIEW_SEGMENTS.find(group => group.stars.includes(rating));
+  const color = ({ DETRACTOR: '#C30A0A', NEUTRAL: '#906401', PROMOTER: '#024700' })[segment?.id] || '#46536D';
+  const label = ({ es: rating + ' de 5 estrellas', en: rating + ' out of 5 stars',
+    tr: '5 üzerinden ' + rating + ' yıldız' })[language] || rating + ' de 5 estrellas';
+  return { stars: '★'.repeat(rating) + '☆'.repeat(5 - rating), color, label };
+}
+
 function renderMarketsNewsletterFeatured_(model, country) {
   const rows = model.featuredReviews?.[country] || [];
   if (!rows.length) return '';
@@ -548,12 +570,16 @@ function renderMarketsNewsletterFeatured_(model, country) {
   const title = { es: 'Reseñas destacadas por nuestros clientes', en: 'Reviews highlighted by our customers', tr: 'Müşterilerimizin öne çıkardığı yorumlar' }[language];
   return '<div style="padding:16px;color:#070E46;background:#FFFFFF;"><h3 style="font-size:16px;line-height:22px;">' + esc(title) + '</h3>' +
     (model.featuredHistorical ? '<p>Ejemplos históricos de prueba · cada reseña indica su fecha de origen.</p>' : '') + rows.map(row => {
-      const text = row.translations?.[language] || row.original, reply = row.replyTranslations?.[language] || row.reply;
+      const text = marketsNewsletterFeaturedText_(row, language), reply = row.replyTranslations?.[language] || row.reply;
+      const rating = marketsNewsletterReviewStars_(row.rating, language);
       const link = /^https:\/\//.test(row.url || '') ? '<a href="' + esc(row.url) + '">' + esc(row.platform) + '</a>' : esc(row.platform);
       return '<div style="padding:14px 0;border-top:1px solid #CAD1D8;overflow-wrap:anywhere;">' +
         '<strong>' + esc(row.app) + '</strong> · ' + (row.platform === 'Android' ? '<img src="cid:reviewAndroid" width="20" height="20" alt="Android" style="vertical-align:middle;"> ' : '') + link +
-        '<p>' + esc(row.rating) + '/5 · ' + esc(row.date) + ' · ' + esc(row.helpful) + ' votos útiles</p>' +
-        (row.title ? '<strong>' + esc(row.title) + '</strong>' : '') + '<p style="white-space:pre-line;">' + esc(text) + '</p>' +
+        '<p><span role="img" aria-label="' + esc(rating.label) + '" title="' + esc(rating.label) +
+        '" style="font-family:Arial,Helvetica,sans-serif;font-size:20px;line-height:24px;white-space:nowrap;vertical-align:middle;color:' +
+        rating.color + ';">' + rating.stars + '</span> · ' + esc(row.date) + ' · ' + esc(row.helpful) + ' votos útiles</p>' +
+        (trimString_(row.title) ? '<strong>' + esc(row.title) + '</strong>' : '') +
+        (text ? '<p style="white-space:pre-line;">' + esc(text) + '</p>' : '') +
         (reply ? '<blockquote style="margin:12px 0;padding-left:12px;border-left:3px solid #CAD1D8;"><strong>' + esc(row.replyAuthor || row.platform) + '</strong><p style="white-space:pre-line;">' + esc(reply) + '</p></blockquote>' : '') + '</div>';
     }).join('') + '</div>';
 }
@@ -561,8 +587,9 @@ function renderMarketsNewsletterFeatured_(model, country) {
 function marketsNewsletterFeaturedPlain_(model) {
   return Object.entries(model.featuredReviews || {}).filter(([, rows]) => rows.length).map(([country, rows]) =>
     country + ' · Reseñas destacadas por nuestros clientes' + (model.featuredHistorical ? ' · Ejemplos históricos de prueba' : '') + '\n' +
-    rows.map(row => [row.app, row.platform, row.date, row.rating + '/5', row.helpful + ' votos útiles',
-      row.translations?.[model.language] || row.original, row.replyTranslations?.[model.language] || row.reply].filter(Boolean).join(' · ')).join('\n')).join('\n\n');
+    rows.map(row => [row.app, row.platform, row.date, marketsNewsletterReviewStars_(row.rating, model.language || 'es').stars, row.helpful + ' votos útiles',
+      trimString_(row.title), marketsNewsletterFeaturedText_(row, model.language || 'es'),
+      row.replyTranslations?.[model.language || 'es'] || row.reply].filter(Boolean).join(' · ')).join('\n')).join('\n\n');
 }
 
 function marketsNewsletterSpanishSubject_(model) {

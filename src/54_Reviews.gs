@@ -181,11 +181,15 @@ function advanceMarketsReviewMetadata_(platform, now, manual = false) {
       ? previous : { auditVersion: MARKETS_METADATA_AUDIT_VERSION, signature, day, listing: 0, page: 0, token: '', pages: 0, done: 0, updated: 0, audit: newMarketsMetadataAudit_() };
     state.total = listings.length;
     state.windowPages = limit;
+    state.audit = { ...newMarketsMetadataAudit_(), ...state.audit };
+    const progressBefore = JSON.stringify([state.listing, state.page, state.pages]);
+    state.lastAttemptAt = new Date().toISOString();
     if (state.listing >= listings.length) {
       state.done = state.total;
       state.complete = true;
       state.completedDay = day;
       state.updatedAt = new Date().toISOString();
+      state.lastProgressAt = state.updatedAt;
       delete state.runningUntil;
       properties.setProperty(key, JSON.stringify(state));
       return true;
@@ -276,6 +280,7 @@ function advanceMarketsReviewMetadata_(platform, now, manual = false) {
       state.complete = state.done >= state.total;
       if (state.complete) state.completedDay = day;
       state.updatedAt = new Date().toISOString();
+      if (JSON.stringify([state.listing, state.page, state.pages]) !== progressBefore) state.lastProgressAt = state.updatedAt;
       properties.setProperty(key, JSON.stringify(state));
     }
     return true;
@@ -339,7 +344,7 @@ function refreshMarketsReviewMetadataBatch_(sheet, properties, listing, observat
     edits.push([rowNumber, merged]);
   }
   if (!edits.length) return { updated: 0, audit, affectedMonths: affectedMonths() };
-  // Same metadata-only invalidation as before; no source NPS invalidation or
+  // Same metadata-only invalidation as before; no source generation invalidation or
   // ingestion/index cursor changes. Even a partially failed write is fenced.
   advanceMarketsReviewGeneration_(properties);
   if (replyChanged && listing.platform === 'Android') properties.setProperty('MARKETS_ANDROID_GEO_SOURCE_REVISION', Utilities.getUuid());
@@ -841,11 +846,11 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
   if (filters.panelLive && candidates.length > 20000) {
     throw Object.assign(new Error('La selección de reseñas requiere una vista publicada. Reduce el ámbito o reintenta.'), { code: 'REVIEW_READ_BUDGET' });
   }
-  if (filters.interactive && !paging && !filters.npsOnly && !filters.panelLive && candidates.length > 250) {
+  if (filters.interactive && !paging && !filters.panelLive && candidates.length > 250) {
     throw new Error('La selección de reseñas requiere una vista publicada. Reintenta cuando termine la actualización.');
   }
-  if (indexOnly && candidates.length && ((!paging && !filters.npsOnly) || scopedEvidence)) {
-    const evidenceWidth = paging || filters.npsOnly || filters.blockSummaryOnly ? Math.min(width, 11) : width;
+  if (indexOnly && candidates.length && ((!paging) || scopedEvidence)) {
+    const evidenceWidth = paging || filters.blockSummaryOnly ? Math.min(width, 11) : width;
     const groups = filters.indicatorStart ? [
       [candidates.filter(candidate => candidate.date >= filters.indicatorStart), width],
       [filters.audience ? candidates.filter(candidate => candidate.date < filters.indicatorStart) : [], Math.min(width, 11)]
@@ -853,9 +858,16 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
     const hydrateStarted = Date.now();
     for (const [group, columns] of groups) {
       budget();
+      // HELPFUL reads metadata separately: assigning column 16 creates a sparse
+      // row whose length does not prove that the intervening text was loaded.
       // Geo approvals may already have supplied the complete row.
-      const missing = group.filter(candidate => candidate.row.length < columns);
-      if (missing.length && !hydrateMarketsReviewPage_(sheet, columns, missing, rangeOptions)) {
+      const missing = group.filter(candidate => candidate.row.length < columns ||
+        (columns > indexWidth && !Object.hasOwn(candidate.row, indexWidth)));
+      // The featured query has at most three candidates per country/platform.
+      // Do not bridge large gaps in the sheet just to read those few records.
+      const hydrateOptions = filters.sort === 'HELPFUL' && filters.helpfulLimit && !filters.deadline
+        ? { maxRanges: missing.length, timing: filters.timing } : rangeOptions;
+      if (missing.length && !hydrateMarketsReviewPage_(sheet, columns, missing, hydrateOptions)) {
         if (filters.deadline) throw marketsReviewPendingError_('Las reseñas cambiaron durante la consulta. Reintenta la selección.');
         return queryMarketsReviews_(ss, { ...filters, fullRead: true }, window, includeTranslations, apps,
           paging && { ...paging, fullRead: true });
@@ -883,7 +895,7 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
     }
     return candidate.indexedRow;
   };
-  if (classification?.library && !filters.npsOnly) {
+  if (classification?.library) {
     const missing = candidates.filter((candidate, i) => { if (i % 256 === 0) budget(); return !indexedEvidenceFor(candidate); });
     if (missing.length > (filters.interactive ? 250 : MARKETS_REVIEW_INDEX_BATCH)) {
       const firstMissingRow = missing.reduce((first, candidate) => Math.min(first, candidate.rowNumber), Infinity);
@@ -918,10 +930,6 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
     if (filters.audience && !matchesMarketsReviewAudience_(filters.audience, { relevance })) {
       if (classifyStarted) classificationMs += Date.now() - classifyStarted;
       return false;
-    }
-    if (filters.npsOnly) {
-      if (classifyStarted) classificationMs += Date.now() - classifyStarted;
-      return true;
     }
     const ids = indexed ? JSON.parse(saved[3]) : libraryIds.get(row[0]) || (rules ? classifyReviewEvidence_(original, rules) : []);
     if (classifyStarted) classificationMs += Date.now() - classifyStarted;
@@ -966,11 +974,7 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
     } catch (error) { console.warn('Etiquetas de comentarios no disponibles: ' + String(error?.message || error)); }
   }
   if (!paging) budget();
-  const results = filters.npsOnly
-    ? matching.map(({ row, date, apps, attributionMethod }) => ({
-      date, rating: row[7], entities: marketsReviewEntities_(apps, row[4]), attributionMethod
-    }))
-    : (page?.rows || matching).map((candidate, i) => {
+  const results = (page?.rows || matching).map((candidate, i) => {
       if (!paging && i % 128 === 0) budget();
       if (!filterText) matchingEvidence(candidate);
       const { row, key, date, countries, android, storefronts, attributionMethod, sharedListing, apps, ids } = candidate;

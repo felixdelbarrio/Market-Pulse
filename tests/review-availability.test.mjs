@@ -30,10 +30,10 @@ function fixture() {
   for(const file of ['54_Reviews.gs','52_ReviewInsights.gs','51_ReviewOperations.gs'])vm.runInContext(reviewSource(file),api);
   const ss={getId:()=> 'ss',getSheetByName:name=>name==='MARKET_REVIEWS'?{getLastRow:()=>113751,getRange:()=>assert.fail('full sheet scan')}:null};
   const liveQuery=api.queryMarketsReviews_, liveAudienceCatalog=api.marketsAudienceCatalog_;
-  Object.assign(api,{openMarketsSpreadsheet_:()=>ss,currentMarketsUserEmail_:()=> 'reader@example.invalid',readAppCatalog_:()=>[],marketsReviewCatalogVersion_:()=> 'catalog',marketsAudienceCatalog_:()=>({revision:'aud'}),readMarketsReviewNpsEnabled_:()=>enabled,queryMarketsReviews_:()=>assert.fail('live full scan'),
+  Object.assign(api,{openMarketsSpreadsheet_:()=>ss,currentMarketsUserEmail_:()=> 'reader@example.invalid',readAppCatalog_:()=>[],marketsReviewCatalogVersion_:()=> 'catalog',marketsAudienceCatalog_:()=>({revision:'aud'}),queryMarketsReviews_:()=>assert.fail('live full scan'),
     readMarketsWebCache_:(key,build)=>{if(cache.has(key))return cache.get(key);const result=build();if(result!==undefined)cache.set(key,result);return result;}});
   const versions=()=>api.marketsReviewVersions_(props.getProperties(),'catalog',undefined,'aud');
-  return {api,props,store,files,cache,ss,versions,liveQuery,liveAudienceCatalog,reads:()=>reads,mode:value=>{enabled=value;},clock:value=>{now=Date.parse(value);},fail:value=>{fail=value;},manifest:key=>JSON.parse(store.get(key??SOURCE)||'null'),publish:(data=rows,start='2025-01-01',end=new Date(now).toISOString().slice(0,10))=>api.publishMarketsReviewSources_(props,data,topics,start,end,versions(),enabled,now+100000,()=>true)};
+  return {api,props,store,files,cache,ss,versions,liveQuery,liveAudienceCatalog,reads:()=>reads,mode:value=>{enabled=value;},clock:value=>{now=Date.parse(value);},fail:value=>{fail=value;},manifest:key=>JSON.parse(store.get(key??SOURCE)||'null'),publish:(data=rows,start='2025-01-01',end=new Date(now).toISOString().slice(0,10))=>api.publishMarketsReviewSources_(props,data,topics,start,end,versions(),now+100000,()=>true)};
 }
 const monthly = {country:'ES',analysisMonth:'2026-11',entity:'BBVA Empresas'};
 const annual = {country:'ES',year:'2026',entity:'BBVA Empresas',segment:'DETRACTOR'};
@@ -41,21 +41,19 @@ const annual = {country:'ES',year:'2026',entity:'BBVA Empresas',segment:'DETRACT
 test('independent analytical model serves an unmaterialized monthly scope without a core snapshot or Sheets scan',()=>{
   const f=fixture();assert.equal(f.publish(),true);assert.equal(f.store.has(BASE),false);assert.equal(f.manifest().analyticsSources.complete,true);
   const before=f.reads();assert.equal(f.api.getMarketsReviewAnalytics(monthly,true),null);assert.equal(f.reads(),before);
-  const data=f.api.getMarketsReviewAnalytics(monthly);assert.equal(data.reviewNpsEnabled,false);assert.equal(data.recentTotal,3);assert.equal(data.annual,null);assert.equal(data.nps,undefined);assert.equal(data.timing.cacheSource,'analytic-source');assert.equal(data.timing.input,4);assert.equal(data.timing.sourceParts,1);
+  const data=f.api.getMarketsReviewAnalytics(monthly);assert.equal(data.reviewNpsEnabled,undefined);assert.equal(data.recentTotal,3);assert.equal(data.annual,null);assert.equal(data.nps,undefined);assert.equal(data.timing.cacheSource,'analytic-source');assert.equal(data.timing.input,4);assert.equal(data.timing.sourceParts,1);
   const reads=f.reads();assert.equal(f.api.getMarketsReviewAnalytics(monthly).timing.cacheSource,'L1');assert.equal(f.reads(),reads);
   assert.equal(f.api.getMarketsReviewAnalytics({...monthly,audience:'BEI'}).recentTotal,2);
   assert.equal(f.api.getMarketsReviewAnalytics({...monthly,entity:'Banco Rival'}).recentTotal,1);
   assert.equal(f.api.getMarketsReviewAnalytics({...monthly,country:'ALL'}).recentTotal,5);
 });
 
-test('annual independent calculation preserves prior-year counts and the same source serves both NPS modes',()=>{
+test('annual independent calculation preserves prior-year counts without NPS',()=>{
   const f=fixture();f.publish();const before=f.store.get(SOURCE);const a=f.api.getMarketsReviewAnalytics(annual);
   assert.equal(a.annual.total,5);assert.equal(a.annual.previousTotal,1);assert.deepEqual([a.annual.promoters,a.annual.neutral,a.annual.detractors],[2,1,2]);
-  f.mode(true);const b=f.api.getMarketsReviewAnalytics(annual);assert.deepEqual(plain(b.annual),plain(a.annual));
-  const month=f.api.getMarketsReviewAnalytics(monthly);assert.equal(month.reviewNpsEnabled,true);assert.equal(month.annual,null);assert.equal(month.nps.current,0);assert.equal(month.nps.previous,-100);
-  const nps=f.api.getMarketsReviewNps({country:'ES',year:'2026'});assert.ok(nps.monthly.length);assert.equal(nps.monthly.find(p=>p.month==='2026-11'&&p.entity==='BBVA Empresas').balance,0);
-  const ranking=f.api.getMarketsReviewRanking({country:'ES',analysisMonth:'2026-11'});assert.equal(ranking.rows.find(p=>p.entity==='BBVA Empresas').total,3);assert.equal(f.store.get(SOURCE),before);
-  f.mode(false);assert.deepEqual(plain(f.api.getMarketsReviewNps({year:'2026'})),{reviewNpsEnabled:false,monthly:[]});
+  const b=f.api.getMarketsReviewAnalytics(annual);assert.deepEqual(plain(b.annual),plain(a.annual));
+  const month=f.api.getMarketsReviewAnalytics(monthly);assert.equal(month.annual,null);assert.equal(month.nps,undefined);
+  assert.equal(typeof f.api.getMarketsReviewNps,'undefined');assert.equal(typeof f.api.getMarketsReviewRanking,'undefined');assert.equal(f.store.get(SOURCE),before);
 });
 
 test('compatible prior-day data is shown with its actual cutoff, never as a new calendar month or strict data',()=>{
@@ -94,8 +92,8 @@ test('empty verified partition is real zero; absent partition and older unmateri
 
 test('browser pending state backs off, pauses hidden tabs, cancels after navigation and offers manual recovery after three retries',async()=>{
   const app=clientScript(fs.readFileSync(new URL('../src/App.html',import.meta.url),'utf8'));
-  const predicates=app.slice(app.indexOf('    const isReviewPublicationPending='),app.indexOf('    // The mode and epoch'));
-  const code=app.slice(app.indexOf('    const reviewRetryBudgets='),app.indexOf('    function renderReviewBalance('));
+  const predicates=app.slice(app.indexOf('    const isReviewPublicationPending='),app.indexOf('    const reviewResponseTtl='));
+  const code=app.slice(app.indexOf('    const reviewRetryBudgets='),app.indexOf('    function appendReviewCohort('));
   const timers=new Map();let next=0,attempts=0,current=true;
   const target={isConnected:true,children:[],replaceChildren(...nodes){this.children=nodes;},contains(node){return this.children.includes(node);},prepend(node){this.children.unshift(node);}};
   const doc={visibilityState:'visible',createElement:tag=>({tag,setAttribute(){}})};
@@ -113,13 +111,12 @@ test('browser pending state backs off, pauses hidden tabs, cancels after navigat
   sandbox.fresh();assert.match(target.children[0].textContent,/Datos hasta.*2026-11-25/);
 });
 
-test('geographic inference is reversible without double counting and global ranking retains the known-country scope',()=>{
+test('geographic inference is reversible without double counting and known-country totals are preserved',()=>{
   const f=fixture();f.publish(rows.concat(mk('inferred','2026-11-07',5,'ES',{attributionMethod:'review_evidence_inferred'})));
   assert.equal(f.api.getMarketsReviewAnalytics(monthly).recentTotal,4);
   assert.equal(f.api.getMarketsReviewAnalytics({...monthly,inferGeography:'NO'}).recentTotal,3);
   assert.equal(f.api.getMarketsReviewAnalytics({...monthly,country:'UNKNOWN',inferGeography:'NO'}).recentTotal,2);
   assert.equal(f.api.getMarketsReviewAnalytics({...monthly,country:'ALL',inferGeography:'NO'}).recentTotal,6);
-  f.mode(true);const r=f.api.getMarketsReviewRanking({country:'ALL',analysisMonth:'2026-11'});assert.ok(r.rows.every(row=>row.country!=='UNKNOWN'));
 });
 
 test('a failed refresh enqueue never suppresses a compatible stale result or turns a cold miss into a fatal error',()=>{
@@ -128,10 +125,9 @@ test('a failed refresh enqueue never suppresses a compatible stale result or tur
   f.store.delete(SOURCE);f.cache.clear();const p=f.api.getMarketsReviewAnalytics(monthly);assert.equal(p.reviewPending,true);assert.equal(p.timing.refreshQueued,false);
 });
 
-test('annual indicators, useful reviews and repeat authors ignore heatmap sentiment in both NPS modes',()=>{
+test('annual indicators, useful reviews and repeat authors ignore heatmap sentiment',()=>{
   const f=fixture();f.publish(rows.concat(mk('helpful-detractor','2026-11-09',1,'ES',{helpful:16,author:'Repeat'}),mk('helpful-promoter','2026-11-10',5,'ES',{helpful:12,author:'Repeat'}),mk('helpful-neutral','2026-11-11',4,'ES',{helpful:10})));
-  for(const enabled of [false,true]){
-    f.mode(enabled);
+  {
     const results=['DETRACTOR','PROMOTER','NEUTRAL'].map(segment=>f.api.getMarketsReviewAnalytics({...annual,segment}));
     assert.ok(results.every(data=>!data.reviewPending));
     const [d,p,n]=results;assert.notDeepEqual(plain(d.entities),plain(p.entities));assert.notDeepEqual(plain(d.entities),plain(n.entities));
@@ -143,11 +139,11 @@ test('annual indicators, useful reviews and repeat authors ignore heatmap sentim
 test('pending analytical requests prioritize their reusable country and prior-year partitions; partial progress resumes sooner',()=>{
   const f=fixture(), selected={country:'TR',year:'2026',entity:'BBVA Empresas',segment:'DETRACTOR',platform:'ALL'};
   const window=f.api.marketsReviewAnalyticsWindow_(selected,'2026-11-25');
-  assert.equal(f.api.queueMarketsReviewSnapshotRefresh_(selected,window,'analytics',false,false),true);
+  assert.equal(f.api.queueMarketsReviewSnapshotRefresh_(selected,window,'analytics',false),true);
   const payload=rows.concat(mk('tr-old','2025-05-01',4,'TR'),mk('tr-new','2026-11-07',5,'TR'));
   const writes=[];f.fail(name=>{writes.push(name);return name.includes('source-ES-2026')});
   const now=Date.parse('2026-11-25T10:00:00Z');
-  const advance=()=>f.api.advanceMarketsReviewSources_(f.props,payload,topics,'2025-01-01','2026-11-25',f.versions(),false,now+100000,()=>true);
+  const advance=()=>f.api.advanceMarketsReviewSources_(f.props,payload,topics,'2025-01-01','2026-11-25',f.versions(),now+100000,()=>true);
   assert.equal(advance(),false);assert.match(writes[0],/source-TR-2026/);assert.match(writes[1],/source-TR-2025/);
   assert.equal(f.api.getMarketsReviewAnalytics(selected).annual.total,1);assert.equal(f.api.getMarketsReviewAnalytics(selected).annual.previousTotal,1);
   const key='MARKETS_REVIEW_ANALYTICS_SOURCE_RETRY';assert.equal(f.manifest(key).failures,0);assert.equal(f.manifest(key).next,now+60000);
@@ -182,13 +178,13 @@ test('explicit pending scope is shared and cooled down; successful data, prefetc
 
 function coreManifest(f){
   return {schema:15,analyticsSourceVersion:1,end:f.api.marketsReviewWindow_().end,publishedAt:new f.api.Date().toISOString(),versions:f.versions(),
-    npsVersions:f.api.marketsReviewNpsVersions_(f.props.getProperties(),'catalog'),audienceVersion:vm.runInContext('MARKETS_REVIEW_AUDIENCE_VERSION',f.api),
-    reviewNpsEnabled:false,hasFeaturedReviews:true,hasNpsAttribution:true,hasAllSentimentGaps:false,hasAnnualNps:false,hasReviewRanking:false,hasMonthlyBlockCounts:true,requestedScopes:[],count:1};
+    audienceVersion:vm.runInContext('MARKETS_REVIEW_AUDIENCE_VERSION',f.api),
+    hasFeaturedReviews:true,hasGeographyAttribution:true,hasMonthlyReviewMix:true,hasMonthlyBlockCounts:true,requestedScopes:[],count:1};
 }
 function writeCore(f){
   const filters=f.api.normalizeMarketsReviewFilters_(monthly),window=f.api.marketsReviewAnalyticsWindow_(filters,'2026-11-25');
   const scope=f.api.marketsReviewSnapshotScope_('analytics',filters,window);
-  const value=f.api.buildMarketsReviewAnalytics_(rows.filter(row=>row.countries[0]==='ES'),topics,filters,window,false,true);
+  const value=f.api.buildMarketsReviewAnalytics_(rows.filter(row=>row.countries[0]==='ES'),topics,filters,window,true);
   assert.equal(f.api.writeMarketsReviewSnapshot_(f.props,coreManifest(f),{[scope]:value},()=>true),true);
 }
 
@@ -217,17 +213,17 @@ test('server shared-build contention returns typed pending for analytics and com
 test('current reusable coverage satisfies requested scopes without rebuilding the global snapshot; old years still need exact materialization',()=>{
   const f=fixture();f.publish();f.store.set(BASE,JSON.stringify(coreManifest(f)));
   const scope=f.api.normalizeMarketsReviewFilters_({...monthly,audience:'BEI'}),window=f.api.marketsReviewAnalyticsWindow_(scope,'2026-11-25');
-  assert.equal(f.api.queueMarketsReviewSnapshotRefresh_(scope,window,'analytics',false,false),true);
+  assert.equal(f.api.queueMarketsReviewSnapshotRefresh_(scope,window,'analytics',false),true);
   assert.equal(f.api.marketsReviewSnapshotRefreshDue_(f.props,new f.api.Date()),false);
   assert.deepEqual(plain(f.api.publishMarketsReviewSnapshot_()),{complete:true,published:1}); // fixture rejects a sheet scan
   const old=f.api.normalizeMarketsReviewFilters_({...annual,year:'2023'}),oldWindow=f.api.marketsReviewAnalyticsWindow_(old,'2026-11-25');
-  assert.equal(f.api.queueMarketsReviewSnapshotRefresh_(old,oldWindow,'analytics',false,false),true);
+  assert.equal(f.api.queueMarketsReviewSnapshotRefresh_(old,oldWindow,'analytics',false),true);
   assert.equal(f.api.marketsReviewSnapshotRefreshDue_(f.props,new f.api.Date()),true);
 });
 
 test('source diagnostics distinguish verification failures, progress, coverage and retry time; no false completed partitions',()=>{
   const f=fixture();f.fail(name=>name.includes('source-ES-2026'));
-  const advance=()=>f.api.advanceMarketsReviewSources_(f.props,rows,topics,'2025-01-01','2026-11-25',f.versions(),false,Date.parse('2026-11-25T10:02:00Z'),()=>true);
+  const advance=()=>f.api.advanceMarketsReviewSources_(f.props,rows,topics,'2025-01-01','2026-11-25',f.versions(),Date.parse('2026-11-25T10:02:00Z'),()=>true);
   assert.equal(advance(),false);const retry=f.manifest('MARKETS_REVIEW_ANALYTICS_SOURCE_RETRY');
   assert.equal(retry.reason,'drive-or-verification');assert.equal(retry.failedPartitions,1);assert.ok(retry.lastProgressAt);assert.equal(retry.failures,0);
   f.api.Session={getEffectiveUser:()=>({getEmail:()=> 'owner@example.invalid'})};f.api.normalizeEmailForComparison_=String;
@@ -246,7 +242,7 @@ test('pending compatibility stamp changes only when semantic revisions change, n
 test('historical demand extends the reusable horizon to three calendar years without rebuilding the core; subsequent generations retain coverage',()=>{
   const f=fixture();f.publish();f.store.set(BASE,JSON.stringify(coreManifest(f)));
   const old=f.api.normalizeMarketsReviewFilters_({...annual,year:'2025'}),window=f.api.marketsReviewAnalyticsWindow_(old,'2026-11-25');
-  assert.equal(f.api.queueMarketsReviewSnapshotRefresh_(old,window,'analytics',false,false),true);
+  assert.equal(f.api.queueMarketsReviewSnapshotRefresh_(old,window,'analytics',false),true);
   assert.equal(f.api.marketsReviewSnapshotRefreshDue_(f.props,new f.api.Date()),true);
   let reads=0;
   Object.assign(f.api,{marketsReviewTopics_:()=>topics,queryMarketsReviews_:(_ss,_scope,range)=>{reads++;assert.equal(range.start,'2024-01-01');return rows.concat(mk('old2024','2024-05-01',4));},writeMarketsReviewSnapshot_:()=>assert.fail('Global snapshot must not be rebuilt')});
@@ -254,8 +250,8 @@ test('historical demand extends the reusable horizon to three calendar years wit
   assert.equal(f.manifest().analyticsSources.start,'2024-01-01');assert.equal(f.manifest().analyticsSources.complete,true);
   assert.equal(f.api.getMarketsReviewAnalytics(old).annual.previousTotal,1);
   f.store.delete('MARKETS_REVIEW_REQUESTED_SCOPES');
-  assert.equal(f.api.marketsReviewSourceTargetStart_(f.manifest(),'2026-11-25',[],false),'2024-01-01');
-  assert.equal(f.api.marketsReviewSourceTargetStart_(f.manifest(),'2027-01-01',[],false),'2025-01-01');
+  assert.equal(f.api.marketsReviewSourceTargetStart_(f.manifest(),'2026-11-25',[]),'2024-01-01');
+  assert.equal(f.api.marketsReviewSourceTargetStart_(f.manifest(),'2027-01-01',[]),'2025-01-01');
 });
 
 test('closed-year shards are reused only after exact verification; a late edit or failed commit never corrupts a referenced generation',()=>{
@@ -266,7 +262,7 @@ test('closed-year shards are reused only after exact verification; a late edit o
   f.store.set('MARKETS_REVIEWS_GENERATION','g3');f.clock('2026-11-27T10:00:00Z');
   const edited=next.map(row=>row.key==='old'?{...row,helpful:25}:row);let checks=0;
   const before=f.store.get(SOURCE),filesBefore=[...f.files.keys()].sort();
-  assert.equal(f.api.publishMarketsReviewSources_(f.props,edited,topics,'2025-01-01','2026-11-27',f.versions(),false,Date.parse('2026-11-27T10:02:00Z'),()=>++checks===1),false);
+  assert.equal(f.api.publishMarketsReviewSources_(f.props,edited,topics,'2025-01-01','2026-11-27',f.versions(),Date.parse('2026-11-27T10:02:00Z'),()=>++checks===1),false);
   assert.equal(f.store.get(SOURCE),before);assert.deepEqual([...f.files.keys()].sort(),filesBefore);
   assert.equal(f.publish(edited),true);assert.notEqual(f.manifest().files['source-ES-2025-0'],historic);assert.ok(f.files.has(historic));
   assert.equal(f.api.getMarketsReviewAnalytics({...annual,year:'2025'}).reviewPending,true,'2024 not yet covered');

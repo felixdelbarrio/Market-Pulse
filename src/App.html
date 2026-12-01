@@ -3,16 +3,59 @@
     "use strict";
     const D=window.MarketsDomain,U=window.MarketsUI,C=window.MarketsCharts,T=window.MarketsTheme;
     const mobileViewport=window.matchMedia("(max-width:780px)");
-    const state={meta:null,userContext:null,snapshot:[],trends:[],consolidated:null,country:"ALL",benchmarkSegment:"BANK",evolutionApp:"BBVA Empresas",benchmarkWeighted:false,view:"benchmark",periodYear:"",periodMonth:"",trendsLoading:true,trendToken:0,trendCache:new Map(),bootstrapLoading:false,alertCenter:null,alertDraft:null,alertsLoading:false,alertsLoaded:false,adminCenter:null,adminLoading:false,adminLoaded:false,adminTab:"health",adminEditingEmail:"",adminSubscriberFilters:{query:"",countries:["ANY"],platforms:["ANY"],status:"ALL"},usageQueue:[],usageTimer:0,usageStarted:false};
+    const state={meta:null,userContext:null,snapshot:[],trends:[],consolidated:null,country:"ALL",benchmarkSegment:"BANK",evolutionApp:"BBVA Empresas",benchmarkWeighted:false,view:"benchmark",periodYear:"",periodMonth:"",trendsLoading:true,trendsUnavailable:false,trendToken:0,trendCache:new Map(),bootstrapLoading:false,alertCenter:null,alertDraft:null,alertsLoading:false,alertsLoaded:false,adminCenter:null,adminLoading:false,adminLoaded:false,adminTab:"health",adminEditingEmail:"",adminSubscriberFilters:{query:"",countries:["ANY"],platforms:["ANY"],status:"ALL"},usageQueue:[],usageTimer:0,usageStarted:false};
     const exportSheets={benchmark:new Map(),evolution:new Map(),analytics:new Map()};
     const $=id=>document.getElementById(id);
     const bindOptional=(id,event,handler)=>$(id)?.addEventListener(event,handler);
     const interfaceCopy={
+      "Reseñas: promotores (5 estrellas), neutros (4), detractores (1–3). Los chips son % de reseñas capturadas, no de valoraciones. Se aplican Comentarios e Inferir datos; con No se excluyen las geografías inferidas o validadas.":["Reviews: promoters (5 stars), neutral (4), detractors (1–3). Chips show the share of captured reviews, not all ratings. Reviews and Infer data filters apply; No excludes inferred or validated geographies.", "Yorumlar: destekçiler (5 yıldız), nötr (4), eleştirenler (1–3). Göstergeler tüm puanlamaların değil, toplanan yorumların yüzdesini gösterir. Yorumlar ve Veri çıkarımı filtreleri uygulanır; Hayır, çıkarılan veya doğrulanan coğrafyaları hariç tutar."],
+      "Efecto = nota estimada del mes − rating anterior de la misma ficha (4,78 − 4,14 = +0,64). Positivo: las nuevas valoraciones superan la nota previa. No es el cambio del rating acumulado.":["Impact = estimated monthly score − previous rating of the same listing (4.78 − 4.14 = +0.64). Positive: new ratings exceed the previous score. It is not the change in cumulative rating.", "Etki = tahmini aylık puan − aynı mağaza kaydının önceki puanı (4,78 − 4,14 = +0,64). Pozitifse yeni puanlamalar önceki puanın üstündedir. Birikimli puan değişimi değildir."],
+      "Valoraciones del mes: aumento neto del contador. Nota estimada: rating y volumen de dos cierres consecutivos. Los totales ponderan nota y efecto por el volumen de las fichas independientes calculables.":["Ratings this month: net increase in the counter. Estimated score: rating and volume at two consecutive closes. Totals weight score and impact by the volume of independent listings with valid estimates.", "Aylık puanlamalar: sayaçtaki net artış. Tahmini puan: iki ardışık kapanışın puanı ve hacmi. Toplamlar, hesaplanabilir bağımsız mağaza kayıtlarının hacmiyle ağırlıklandırılır."],
+      "Rating medio: pesos del catálogo; si no hay, volumen; si tampoco hay volumen, media simple. Chips de rating y nota: cambio vs. mes anterior visible.":["Average rating: catalogue weights, then rating volume, then simple average. Rating and estimated-score chips show change from the previous visible month.", "Ortalama puan: önce katalog ağırlıkları, sonra puanlama sayısı, son olarak aritmetik ortalama. Puan ve tahmin göstergeleri önceki görünür aya göre değişimi gösterir."],
+      "Cierre mensual: último dato disponible. El mes en curso es provisional; una celda vacía significa sin dato.":["Monthly close: latest available observation. The current month is provisional; a blank means no data.", "Aylık kapanış: son mevcut veri. İçinde bulunulan ay geçicidir; boş hücre veri olmadığını gösterir."],
+      "Histórico hasta el mes seleccionado · rating medio · ratings y valoraciones por market · nota estimada, efecto y distribución de reseñas por plataforma":["History up to the selected month · average rating · store ratings and counts · estimated score, impact and review distribution by platform", "Seçilen aya kadarki geçmiş · ortalama puan · mağaza puanları ve puanlama sayısı · platform bazında tahmini puan, yorum duyarlılığı ve etki"],
+      "Reseñas capturadas hasta {date} · actualización pendiente.":["Captured reviews through {date} · refresh pending.","Toplanan yorumlar: {date} tarihine kadar · güncelleme bekleniyor."],
+      "Reseñas capturadas hasta {date} · según filtros.":["Captured reviews through {date} · selected filters.", "Toplanan yorumlar: {date} tarihine kadar · seçili filtreler."],
+      "Reseñas capturadas":["Captured reviews", "Toplanan yorumlar"],
+      "Distribución de reseñas pendiente. Los demás indicadores siguen disponibles.":["Review distribution pending. Other available indicators remain visible.","Yorum dağılımı bekleniyor. Diğer mevcut göstergeler görünür kalır."],
+      "Sin muestra de reseñas publicada para los meses y filtros visibles.":["No published review sample for the displayed months and filters.","Görüntülenen aylar ve filtreler için yayımlanmış yorum örneklemi yok."],
+      "Histórico de ratings en carga · se muestran los datos disponibles.":["Rating history loading · available data is shown.","Puan geçmişi yükleniyor · mevcut veriler gösteriliyor."],
+      "Histórico de ratings incompleto · se muestran los datos disponibles.":["Rating history incomplete · available data is shown.","Puan geçmişi eksik · mevcut veriler gösteriliyor."],
+      "Base de la distribución de sentimiento":["Sentiment distribution sample", "Duyarlılık dağılımı örneklemi"],
+      "{count} de {total} reseñas capturadas · {percent}":["{count} of {total} captured reviews · {percent}", "{total} yorumdan {count} · {percent}"],
+      "Distribución de reseñas":["Review distribution", "Yorum dağılımı"],
+      "Parámetros del cálculo de ratings y del monitor de salud.":["Rating and health monitor settings", "Puan ve sağlık izleme ayarları"],
+      "Segmentación de reseñas":["Review segments", "Yorum segmentleri"],
+
+      "Indicador":["Metric","Gösterge"],
+      "Rating ponderado":["Weighted rating","Ağırlıklı puan"],
+      "Rating medio simple":["Simple average rating","Aritmetik ortalama puan"],
+      "Rating medio":["Average rating","Ortalama puan"],
+      "Ponderado por pesos del catálogo":["Weighted by catalogue weights","Katalog ağırlıklarına göre ağırlıklandırılmış"],
+      "Ponderado por volumen de valoraciones":["Weighted by rating volume","Puanlama sayısına göre ağırlıklandırılmış"],
+      "Media simple":["Simple average","Aritmetik ortalama"],
+      "Rating Apple Store":["Apple Store rating","Apple Store puanı"],
+      "Rating Google Play":["Google Play rating","Google Play puanı"],
+      "Rating AppGallery":["AppGallery rating","AppGallery puanı"],
+      "Valoraciones del mes":["Ratings this month","Aylık puanlama sayısı"],
+      "Notas sobre 5":["Scores out of 5","5 üzerinden puanlar"],
+      "Voz nueva":["New feedback","Yeni geri bildirim"],
+      "Aún no hay histórico suficiente para esta selección.":["There is not enough history for this selection yet.","Bu seçim için henüz yeterli geçmiş yok."],
+      "Sin cierres mensuales":["No monthly closes","Aylık kapanış yok"],
+      "El volumen de una ficha Android compartida no se atribuye a una geografía; su rating acumulado sí se muestra.":["A shared Android listing count is not attributed to a geography; its cumulative rating is shown.","Ortak Android mağaza kaydının sayısı bir ülkeye atanmaz; birikimli puanı gösterilir."],
+      "Fichas independientes":["Independent listings","Bağımsız mağaza kayıtları"],
+      "Nuevas valoraciones":["New ratings","Yeni puanlamalar"],
+      "Valoraciones acumuladas":["Cumulative ratings","Birikimli puanlama sayısı"],
+      "Rating acumulado":["Cumulative rating","Birikimli puan"],
+      "Efecto vs. rating previo":["Impact vs. previous rating","Önceki puana göre etki"],
+      "Nota estimada del mes":["Estimated monthly score","Tahmini aylık puan"],
+      "Variación frente al mes anterior":["Change from previous month","Önceki aya göre değişim"],
+      "Evolución y variación mensual":["Trend and monthly change","Aylık seyir ve değişim"],
+      "Histórico hasta el mes seleccionado · rating medio · rating y valoraciones por market · nota estimada del mes · volumen y efecto por plataforma":["History up to the selected month · average rating · store ratings and counts · estimated monthly score · volume and impact by platform","Seçilen aya kadarki geçmiş · ortalama puan · mağaza puanı ve puanlama sayısı · tahmini aylık puan · platforma göre hacim ve etki"],
       "No se pudo guardar la valoración. Inténtalo de nuevo.":["We couldn't save your feedback. Try again.","Değerlendirme kaydedilemedi. Tekrar deneyin."],
       "Variaciones de los bloques funcionales":["Functional block changes","İşlev grubu değişimleri"],
       "Variaciones de los bloques funcionales en el mes en curso":["Functional block changes this month","Bu ayın işlev grubu değişimleri"],
       "Variaciones de los bloques funcionales en {month}":["Functional block changes in {month}","{month} dönemindeki işlev grubu değişimleri"],
-      "Parámetros del cálculo de ratings, NPS de reseñas y del monitor de salud.":["Rating, review NPS and health monitor settings","Puan, yorum NPS ve sağlık izleme ayarları"],
       "Rating":["Rating","Puan"],
       "Market":["Store","Mağaza"],
       "Val.":["Count","Adet"],
@@ -24,8 +67,6 @@
       "Evolución mensual del rating y volumen de valoraciones":["Monthly rating trend and rating volume","Aylık puan seyri ve puanlama hacmi"],
       "Clasificación pendiente":["Classification pending","Sınıflandırma bekleniyor"],
       "Cargando bloques y ejemplos":["Loading blocks and examples","Gruplar ve örnekler yükleniyor"],
-      "Activar el cálculo, publicación y visualización del NPS de reseñas":["Enable review NPS calculation, publishing and display","Yorum NPS hesaplama, yayım ve görüntülemeyi etkinleştir"],
-      "Cargando NPS de reseñas":["Loading review NPS","Yorum NPS'si yükleniyor"],
       "Preparando Excel…":["Preparing Excel…","Excel hazırlanıyor…"],
       "ADMINISTRACIÓN":["ADMINISTRATION","YÖNETİM"],
       "Accesos desde newsletters":["Visits from newsletters","Bültenlerden gelen ziyaretler"],
@@ -120,14 +161,12 @@
       "Estado de alertas":["Alert status","Uyarı durumu"],
       "Estado y configuración de la aplicación":["Application status and settings","Uygulama durumu ve ayarları"],
       "Estado, cobertura y entrega de alertas":["Alert status, coverage and delivery","Uyarı durumu, kapsamı ve gönderimi"],
-      "Evolución del NPS de reseñas":["Review NPS trend","Yorum NPS eğilimi"],
       "Exportar selección":["Export selection","Seçimi dışa aktar"],
       "Feedback":["Feedback","Geri bildirim"],
       "Filtros y acciones más frecuentes":["Most common filters and actions","En sık kullanılan filtreler ve işlemler"],
       "Frecuencia":["Frequency","Sıklık"],
       "Gestión de suscriptores":["Subscriber management","Abone yönetimi"],
       "Guardar mis alertas":["Save my alerts","Uyarılarımı kaydet"],
-      "Histórico hasta el mes seleccionado · rating consolidado · rating y valoraciones por market · NPS de reseñas":["History up to the selected month · consolidated rating, store rating and rating count, and review NPS","Seçilen aya kadarki geçmiş · konsolide puan, mağaza puanı, puanlama sayısı ve yorum NPS'si"],
       "Identidad y entrega":["Identity and delivery","Kimlik ve gönderim"],
       "Identificador":["Identifier","Tanımlayıcı"],
       "Incidencias de captura":["Collection issues","Veri toplama sorunları"],
@@ -162,7 +201,6 @@
       "Negación de contexto empresarial":["Negated business context","Olumsuzlanan ticari bağlam"],
       "Movimientos que quieres recibir":["Changes you want to hear about","Bildirim almak istediğiniz değişiklikler"],
       "Muestras de las últimas 3.000 filas de telemetría":["Samples from the last 3,000 telemetry rows","Son 3.000 telemetri satırından örnekler"],
-      "NPS de reseñas: diferencia entre el porcentaje de promotoras y detractoras, sobre todas las reseñas válidas del mes.":["Review NPS is the difference between promoter and detractor percentages across all valid reviews that month.","Yorum NPS'si, ayın geçerli yorumları arasındaki destekleyen ve eleştiren yorum yüzdelerinin farkıdır."],
       "Newsletter":["Newsletter","Bülten"],
       "Newsletters":["Newsletters","Bültenler"],
       "Observaciones (opcional)":["Notes (optional)","Notlar (isteğe bağlı)"],
@@ -179,7 +217,6 @@
       "Prueba de comunicaciones":["Test communications","İletişim denemesi"],
       "Pulso de adopción":["Adoption overview","Benimseme özeti"],
       "Qué visitan":["What they visit","Ziyaret ettikleri sayfalar"],
-      "Rating consolidado: media ponderada con los pesos del catálogo o el volumen de valoraciones disponible. Si faltan ambos, se usa la media simple.":["Consolidated rating uses catalogue weights or available rating volumes. It uses a simple average if neither is available.","Konsolide puan, katalog ağırlıklarını veya mevcut puanlama sayısını kullanır. İkisi de yoksa aritmetik ortalamayı kullanır."],
       "Reavisar mientras continúe la caída":["Repeat alerts while the decline continues","Düşüş sürerken uyarıları yinele"],
       "Registro":["Log","Kayıt"],
       "Registro de actividad":["Activity log","Etkinlik kaydı"],
@@ -281,15 +318,12 @@
       "en el acumulado del año hasta la fecha":["year to date","yılbaşından bugüne"],
       "en {year}":["in {year}","{year} yılında"],
       "Evolución del rating {period}":["Rating trend {period}","Puan seyri, {period}"],
-      "Evolución del NPS de reseñas {period}":["Review NPS trend {period}","Yorum NPS seyri, {period}"],
       "Indicadores del acumulado del año hasta la fecha":["Year-to-date metrics","Yılbaşından bugüne göstergeler"],
       "Indicadores de {year}":["{year} metrics","{year} göstergeleri"],
       "Bloque funcional más frecuente {period}: {block} · {count} reseñas":["Most frequent functional block {period}: {block} · {count} reviews","En sık görülen işlev grubu, {period}: {block} · {count} yorum"],
       "Indicadores del periodo":["Period metrics","Dönem göstergeleri"],
-      "NPS de reseñas":["Review NPS","Yorum NPS'si"],
       "BEI":["B&I","ŞKB"],
       "BEI incluye reseñas empresariales y experiencias funcionales útiles sin evidencia de uso exclusivamente personal.":["B&I includes business reviews and useful feedback about features with no evidence of exclusively personal use.","ŞKB, işletme yorumlarını ve yalnızca kişisel kullanıma dair kanıt bulunmayan yararlı işlevsel deneyimleri içerir."],
-      "NPS: {current} ({dates}) · Mes anterior: {previous} ({previousDates}) · Variación: {delta}":["NPS: {current} ({dates}) · Previous month: {previous} ({previousDates}) · Change: {delta}","NPS: {current} ({dates}) · Önceki ay: {previous} ({previousDates}) · Değişim: {delta}"],
       "Reseñas del año anterior":["Reviews from the previous year","Önceki yılın yorumları"],
       "Reseñas del año seleccionado":["Reviews from the selected year","Seçilen yılın yorumları"],
       "Rating al inicio del periodo":["Opening rating for the period","Dönemin açılış puanı"],
@@ -331,7 +365,6 @@
       "Hasta":["To","Bitiş"],
       "Año":["Year","Yıl"],
       "Entidad":["Entity","Kurum"],
-      "Entidad en NPS mensual":["Entity in monthly balance","Aylık dengedeki kurum"],
       "Entidades de seguimiento":["Tracked entities","İzlenen kurumlar"],
       "Bloque funcional":["Functional block","İşlev grubu"],
       "Bloques funcionales":["Functional blocks","İşlev grupları"],
@@ -345,9 +378,6 @@
       "Reseñas por entidad, geografía y bloque funcional.":["Reviews by entity, geography and functional block.","Kurum, coğrafya ve işlev grubuna göre yorumlar."],
       "Reseñas públicas de App Store y Google Play.":["Public reviews from the App Store and Google Play.","App Store ve Google Play'deki herkese açık yorumlar."],
       "EVOLUCIÓN POR ENTIDAD":["TRENDS BY ENTITY","KURUMA GÖRE TRENDLER"],
-      "NPS mensual de reseñas":["Monthly review NPS","Aylık yorum NPS’si"],
-      "NPS en puntos sobre todas las reseñas válidas del mes. Una línea interrumpida indica un mes sin datos.":["Balance in percentage points across all ratings for each month. A break in the line indicates a month with no data.","Her ay tüm puanların yüzde puan cinsinden dengesi. Çizgideki kesinti, veri olmayan ayı gösterir."],
-      "Brecha de NPS por bloque":["Balance gap by functional block","İşlev grubuna göre denge farkı"],
       "Ejemplos de los últimos 30 días":["Examples from the last 30 days","Son 30 günden örnekler"],
       "Reseñas de los últimos 365 días":["Reviews from the last 365 days","Son 365 günün yorumları"],
       "Todas las reseñas":["All reviews","Tüm yorumlar"],
@@ -370,11 +400,9 @@
       "Sin autores identificados.":["No identified reviewers.","Kimliği belli yorumcu yok."],
       "Sin reseñas con suficientes votos.":["No reviews with enough votes.","Yeterli oy alan yorum yok."],
       "Sin observaciones para este intervalo.":["No observations in this date range.","Bu tarih aralığında gözlem yok."],
-      "El mes anterior no tiene reseñas. Se muestra el NPS del mes seleccionado sin variación.":["No historical baseline in this range. Recent balances are shown without a gap.","Bu aralıkta geçmiş referans verisi yok. Yakın dönem dengeleri fark olmadan gösterilir."],
       "Sin reseñas en el periodo reciente.":["No reviews in the recent period.","Yakın dönemde yorum yok."],
       "Ver reseñas del mes anterior":["View previous month’s reviews","Önceki ayın yorumlarını görüntüle"],
       "Bloque":["Block","Grup"],
-      "Base del mes anterior: {dates} · {total} reseñas · NPS {nps} pp.":["Previous month baseline: {dates} · {total} reviews · NPS {nps} pp.","Önceki ayın referansı: {dates} · {total} yorum · NPS {nps} puan."],
       "Escaparate único":["Single storefront","Tek mağaza"],
       "Validada":["Verified","Doğrulandı"],
       "Inferida":["Inferred","Çıkarıldı"],
@@ -387,10 +415,7 @@
       "Reseñas detractoras":["Detractor reviews","Eleştiren yorumlar"],
       "% Promotoras":["% Promoters","Destekleyen %"],
       "% Detractoras":["% Detractors","Eleştiren %"],
-      "NPS (pp)":["Balance (pp)","Denge (yüzde puan)"],
       "Brecha vs. base (pp)":["Gap vs. baseline (pp)","Referansa göre fark (yüzde puan)"],
-      "Brecha de NPS vs. mes anterior (pp)":["Balance gap vs. historical baseline (pp)","Geçmiş referansa göre denge farkı (yüzde puan)"],
-      "NPS del mes anterior (todas las estrellas): {value} pp ({dates}; {count} reseñas).":["Previous month review NPS (all stars): {value} pp ({dates}; {count} reviews).","Önceki ayın yorum NPS’si (tüm yıldızlar): {value} puan ({dates}; {count} yorum)."],
       "Periodo reciente: {dates}. Una reseña puede pertenecer a varios bloques; sus pesos pueden sumar más del 100 %.":["Recent period: {dates}. Reviews can belong to several blocks, so their shares may add up to more than 100%.","Yakın dönem: {dates}. Bir yorum birden fazla gruba ait olabilir. Payların toplamı %100'ü aşabilir."],
       "Detalle del periodo reciente · {dates}":["Recent period details · {dates}","Yakın dönem ayrıntıları · {dates}"],
       "{count} reseñas":["{count} reviews","{count} yorum"],
@@ -406,7 +431,6 @@
       "Cargando el mapa de calor":["Loading the heatmap","Isı haritası yükleniyor"],
       "Cargando el histórico de ratings":["Loading rating history","Puan geçmişi yükleniyor"],
       "Cargando indicadores de reseñas":["Loading review metrics","Yorum göstergeleri yükleniyor"],
-      "Cargando el NPS de reseñas":["Loading review NPS","Yorum NPS’si yükleniyor"],
       "Cargando la adopción":["Loading adoption metrics","Kullanım ölçümleri yükleniyor"],
       "Cargando rendimiento":["Loading performance","Performans yükleniyor"],
       "Cargando el catálogo":["Loading the catalogue","Katalog yükleniyor"],
@@ -472,8 +496,7 @@
       "Estimación orientativa":["Indicative estimate","Yaklaşık tahmin"],
       "Estimación sensible al redondeo":["Estimate sensitive to rounding","Yuvarlamaya duyarlı tahmin"],
       "Calculando la voz nueva del mes":["Calculating new monthly feedback","Aylık yeni geri bildirimler hesaplanıyor"],
-      "No todas las valoraciones incluyen una reseña: una valoración es una puntuación en estrellas; una reseña añade un comentario escrito.":["Not every rating includes a review: a rating is a star score; a review adds a written comment.","Her puanlama yorum içermez: puanlama yıldızla verilen puandır; yorum ise yazılı bir değerlendirme ekler."],
-      "La nota mensual se estima con dos cierres acumulados consecutivos. Efecto: diferencia frente al rating acumulado anterior, no su variación. El volumen es el incremento neto de valoraciones, aunque la nota no sea estimable. Solo se muestran fichas independientes; el total pondera las fichas calculables. El mes en curso es provisional.":["The monthly score is estimated from two consecutive cumulative closes. Impact: difference from the previous cumulative rating, not its change. Volume is the net increase in ratings, even if the score cannot be estimated. Only independent listings are shown; the total weights calculable listings. The current month is provisional.","Aylık puan iki ardışık birikimli kapanıştan tahmin edilir. Etki: önceki birikimli puanla farktır, birikimli puanın değişimi değildir. Puan tahmin edilemese bile hacim net puanlama artışıdır. Yalnızca bağımsız mağaza kayıtları gösterilir; toplam hesaplanabilir kayıtları ağırlıklandırır. İçinde bulunulan ay geçicidir."],
+      "Efecto: diferencia entre la nota estimada y el rating acumulado anterior; no es la variación del rating acumulado.":["Impact: difference between the estimated score and the previous cumulative rating; it is not the change in the cumulative rating.","Etki: tahmini puan ile önceki birikimli puan arasındaki farktır; birikimli puandaki değişim değildir."],
       "Solo se muestran fichas independientes con nota o volumen mensual disponible.":["Only independent listings with a monthly score or volume available are shown.","Yalnızca aylık puanı veya hacmi mevcut olan bağımsız kayıtlar gösterilir."],
       "Precisión insuficiente":["Insufficient precision","Yetersiz hassasiyet"],
       "Contador reducido":["Count decreased","Sayı azaldı"],
@@ -484,6 +507,7 @@
       "Voz nueva del mes":["New feedback this month","Ayın yeni geri bildirimleri"],
       "Qué nota dejan las nuevas valoraciones":["What score do new ratings give?","Yeni puanlamaların puanı nedir?"],
       "Histórico hasta el cierre seleccionado · rating y reseñas por plataforma":["History through the selected close · ratings and reviews by platform","Seçili kapanışa kadar geçmiş · platforma göre puan ve yorumlar"],
+      "Media ponderada del efecto de las fichas calculables.":["Weighted average impact of calculable listings.","Hesaplanabilir mağaza kayıtlarının ağırlıklı ortalama etkisi."],
       "Diferencia entre la nota del mes y el rating previo de la misma ficha.":["Difference between the month's rating and the previous rating for the same listing.","Ayın puanı ile aynı mağaza kaydının önceki puanı arasındaki fark."],
       "Cómo leerlo":["How to read this","Nasıl okunur"],
       "La nota del mes se calcula con dos cierres acumulados consecutivos. En una ficha Android multipaís, la nota y el efecto corresponden a toda la ficha. El volumen local queda en N/D cuando no puede verificarse o estimarse de forma fiable.":["The monthly rating uses two consecutive cumulative closes. For a multi-country Android listing, the rating and effect apply to the entire listing. Local volume is N/A when it cannot be verified or reliably estimated.","Ayın puanı art arda iki birikimli kapanıştan hesaplanır. Çok ülkeli Android kaydında puan ve etki tüm kayıt için geçerlidir. Güvenilir yerel hacim yoksa N/D gösterilir."],
@@ -576,7 +600,6 @@
       selector.addEventListener("change",()=>{
         appLanguage=supportedLanguage(selector.value);
         document.documentElement.lang=appLanguage;
-        applyReviewNpsMode(reviewNpsEnabled,false);
         if(state.meta){renderRunStatus();renderDashboard();renderAdmin();if(state.view==="analytics")loadAnalytics();if(state.view==="reviews")loadReviews();if(state.view==="evolution")renderEvolution()}
         translateInterface(document.body);
       });
@@ -656,7 +679,7 @@
       dialog.showModal();
     }
 
-    function initializeApp(){try{document.addEventListener("visibilitychange",recordNewsletterOpen);document.addEventListener("prerenderingchange",recordNewsletterOpen);recordNewsletterOpen();window.addEventListener("error",event=>trackUsage("ERROR",state.view,"RUNTIME_ERROR",event.message));window.addEventListener("unhandledrejection",event=>trackUsage("ERROR",state.view,"PROMISE_REJECTION",event.reason?.message||event.reason));$("view-benchmark").querySelector(".report-slot").append($("report-control").content);bindNavigation();bindFilters();bindInteractions();initializeLanguage();if(document.body.dataset.initialView==="alerts")activateView("alerts");document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")flushUsage()});const viewportChanged=()=>{syncViewControls();if(state.meta&&state.view==="evolution")renderEvolution();if(state.view==="analytics"){resizeReviewBalance?.();if($("annual-chart").querySelector("svg"))renderAnnualChart(annualScope(),annualDates(annualScope().year),analyticsEntity)}};if(typeof mobileViewport.addEventListener==="function")mobileViewport.addEventListener("change",viewportChanged);else if(typeof mobileViewport.addListener==="function")mobileViewport.addListener(viewportChanged);$("dialog-close").innerHTML=U.icon("close");$("loader-retry").addEventListener("click",loadBootstrap);loadBootstrap();openEmailFeedback()}catch(error){showStartupFailure(error)}}
+    function initializeApp(){try{document.addEventListener("visibilitychange",recordNewsletterOpen);document.addEventListener("prerenderingchange",recordNewsletterOpen);recordNewsletterOpen();window.addEventListener("error",event=>trackUsage("ERROR",state.view,"RUNTIME_ERROR",event.message));window.addEventListener("unhandledrejection",event=>trackUsage("ERROR",state.view,"PROMISE_REJECTION",event.reason?.message||event.reason));$("view-benchmark").querySelector(".report-slot").append($("report-control").content);bindNavigation();bindFilters();bindInteractions();initializeLanguage();if(document.body.dataset.initialView==="alerts")activateView("alerts");document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")flushUsage()});const viewportChanged=()=>{syncViewControls();if(state.meta&&state.view==="evolution")renderEvolution();if(state.view==="analytics"){if($("annual-chart").querySelector("svg"))renderAnnualChart(annualScope(),annualDates(annualScope().year),analyticsEntity)}};if(typeof mobileViewport.addEventListener==="function")mobileViewport.addEventListener("change",viewportChanged);else if(typeof mobileViewport.addListener==="function")mobileViewport.addListener(viewportChanged);$("dialog-close").innerHTML=U.icon("close");$("loader-retry").addEventListener("click",loadBootstrap);loadBootstrap();openEmailFeedback()}catch(error){showStartupFailure(error)}}
 
     function serverTimeoutMs(method){return method==="admin:newsletter:test"?120000:method==="bootstrap"?60000:(method.startsWith("review:")||method==="trends")?60000:method==="admin:get"?30000:20000}
     let activeRpc=0;
@@ -714,68 +737,26 @@
         const timer=window.setTimeout(()=>finish("TIMEOUT")(translate("EDC Market Pulse no ha respondido a tiempo. Reintenta la carga.")),serverTimeoutMs(method));
         try{
           const runner=google.script.run.withSuccessHandler(finish("OK")).withFailureHandler(finish("ERROR"));
-          if(method==="bootstrap")runner.getMarketsDashboardBootstrap();else if(method==="user:context")runner.getMarketsUserContext();else if(method==="admin:get")runner.getMarketsAdminDashboard(false);else if(method==="admin:jobs:status")runner.getMarketsAdminPanelJobs();else if(method==="admin:business:refresh")runner.refreshMarketsAdminFunctionalCatalog();else if(method==="admin:business")runner.getMarketsBusinessCatalog(argument,appLanguage);else if(method==="admin:business:save")runner.saveMarketsBusinessCatalogEntry(argument);else if(method==="admin:newsletter:feedback-state")runner.setMarketsNewsletterFeedbackState(argument.id,argument.state);else if(method==="admin:newsletter:interactions")runner.getMarketsNewsletterInteractions(argument.kind,argument.period,argument.vote,argument.status,argument.start,argument.end);else if(method==="admin:subscriber:save")runner.saveMarketsAdminSubscriber(argument.email,argument.preferences);else if(method==="admin:newsletter:test")runner.sendMarketsAdminNewsletterTestEmail(argument);else if(method==="admin:jobs:run")runner.runMarketsPanelJob(argument);else if(method==="admin:jobs:interval")runner.configureMarketsReviewSupervisor(argument);else if(method==="admin:jobs:settings")runner.saveMarketsReviewJobSettings(argument.id,argument.config);else if(method==="admin:jobs:folder")runner.saveMarketsStorageFolder(argument.kind,argument.id);else if(method==="admin:reviews:restart")runner.requestMarketsReviewPipeline();else if(method==="admin:ratings:recover")runner.requestMarketsAdminRatingRecovery();else if(method==="reviews:segments")runner.getMarketsReviewSegments();else if(method==="reviews")runner.getMarketsReviews(argument);else if(method==="review:page")runner.getMarketsReviewPage(argument,snapshotOnly);else if(method==="review:export")runner.getMarketsReviewExport(argument);else if(method==="review:analytics")runner.getMarketsReviewAnalytics(argument,snapshotOnly);else if(method==="review:ranking")runner.getMarketsReviewRanking(argument);else if(method==="review:nps")runner.getMarketsReviewNps(argument,snapshotOnly);else if(method==="admin:usage")runner.getMarketsAdminUsage();else if(method==="performance")runner.getMarketsPerformance();else if(method==="trends")runner.getMarketsDashboardTrends(argument,snapshotOnly);else if(method==="alerts:get")runner.getMarketsAlertPreferences();else if(method==="alerts:save")runner.saveMarketsAlertPreferences(argument);else if(method==="alerts:reset")runner.resetMarketsAlertPreferences(argument);else finish("ERROR")(new Error("Operación no soportada: "+method));
+          if(method==="bootstrap")runner.getMarketsDashboardBootstrap();else if(method==="user:context")runner.getMarketsUserContext();else if(method==="admin:get")runner.getMarketsAdminDashboard(false);else if(method==="admin:jobs:status")runner.getMarketsAdminPanelJobs();else if(method==="admin:business:refresh")runner.refreshMarketsAdminFunctionalCatalog();else if(method==="admin:business")runner.getMarketsBusinessCatalog(argument,appLanguage);else if(method==="admin:business:save")runner.saveMarketsBusinessCatalogEntry(argument);else if(method==="admin:newsletter:feedback-state")runner.setMarketsNewsletterFeedbackState(argument.id,argument.state);else if(method==="admin:newsletter:interactions")runner.getMarketsNewsletterInteractions(argument.kind,argument.period,argument.vote,argument.status,argument.start,argument.end);else if(method==="admin:subscriber:save")runner.saveMarketsAdminSubscriber(argument.email,argument.preferences);else if(method==="admin:newsletter:test")runner.sendMarketsAdminNewsletterTestEmail(argument);else if(method==="admin:jobs:run")runner.runMarketsPanelJob(argument);else if(method==="admin:jobs:interval")runner.configureMarketsReviewSupervisor(argument);else if(method==="admin:jobs:settings")runner.saveMarketsReviewJobSettings(argument.id,argument.config);else if(method==="admin:jobs:folder")runner.saveMarketsStorageFolder(argument.kind,argument.id);else if(method==="admin:reviews:restart")runner.requestMarketsReviewPipeline();else if(method==="admin:ratings:recover")runner.requestMarketsAdminRatingRecovery();else if(method==="reviews:segments")runner.getMarketsReviewSegments();else if(method==="reviews")runner.getMarketsReviews(argument);else if(method==="review:page")runner.getMarketsReviewPage(argument,snapshotOnly);else if(method==="review:export")runner.getMarketsReviewExport(argument);else if(method==="review:analytics")runner.getMarketsReviewAnalytics(argument,snapshotOnly);else if(method==="admin:usage")runner.getMarketsAdminUsage();else if(method==="performance")runner.getMarketsPerformance();else if(method==="trends")runner.getMarketsDashboardTrends(argument,snapshotOnly);else if(method==="alerts:get")runner.getMarketsAlertPreferences();else if(method==="alerts:save")runner.saveMarketsAlertPreferences(argument);else if(method==="alerts:reset")runner.resetMarketsAlertPreferences(argument);else finish("ERROR")(new Error("Operación no soportada: "+method));
         }catch(error){finish("ERROR")(error)}
       });
     }
 
     const reviewRequests=new Map(), reviewResponses=new Map();
     const reviewPendingScopes=new Map();
-    const reviewPendingError=(retryAfterMs,pendingReason,reviewContract)=>Object.assign(new Error(pendingReason==="classification"?"La clasificación de reseñas se está actualizando. Vuelve a consultar en unos minutos.":"Reseñas pendientes de actualización"),{reviewPending:true,retryAfterMs,pendingReason,reviewContract});
-    const isReviewPublicationPending=error=>Boolean(error?.reviewPending||/se está publicando|requiere una vista publicada|clasificación de reseñas se está actualizando|reseñas cambiaron durante la consulta|configuración del NPS cambió/i.test(String(error?.message||error)));
+    const reviewPendingError=(retryAfterMs,pendingReason,reviewContract,reviewMix)=>Object.assign(new Error(pendingReason==="classification"?"La clasificación de reseñas se está actualizando. Vuelve a consultar en unos minutos.":"Reseñas pendientes de actualización"),{reviewPending:true,retryAfterMs,pendingReason,reviewContract,reviewMix});
+    const isReviewPublicationPending=error=>Boolean(error?.reviewPending||/se está publicando|requiere una vista publicada|clasificación de reseñas se está actualizando|reseñas cambiaron durante la consulta/i.test(String(error?.message||error)));
     const isTransientReadError=error=>error?.rpcOutcome==="TIMEOUT"||/temporarily unavailable|service unavailable|network error|failed to fetch|service invoked too many times in a short time/i.test(String(error?.message||error));
-    // The mode and epoch belong to the same lifecycle as the review cache.
-    let reviewNpsEnabled=true, reviewModeEpoch=0;
     const reviewResponseTtl=120000;
     const reviewStaleRemaining=timing=>{
       const remaining=(Number(timing?.staleMaxSeconds)-Number(timing?.ageSeconds))*1000;
       return Number.isFinite(remaining)?Math.max(0,remaining):0;
     };
     let monthlyReviewLoadedAt=0;
-    const isReviewNpsRequest=method=>method==="review:nps"||method==="review:ranking";
-    const isReviewModeRequest=method=>isReviewNpsRequest(method)||method==="review:analytics";
-    const reviewResponseKey=(method,scope)=>JSON.stringify([method,Object.keys(scope).sort().map(field=>[field,scope[field]]),...(isReviewModeRequest(method)?[reviewModeEpoch]:[])]);
-    function applyReviewNpsMode(enabled,rerender=true){
-      enabled=enabled!==false;
-      const changed=enabled!==reviewNpsEnabled;
-      reviewNpsEnabled=enabled;
-      const ranking=$("ranking-filter"), option=ranking.querySelector('option[value="NPS"]');
-      if(!enabled){
-        if(benchmarkNps){benchmarkNps=false;state.benchmarkWeighted=false;ranking.value="MARKET"}
-        option?.remove();
-      }else if(!option)ranking.add(new Option("NPS de reseñas","NPS"));
-      radarFilters.benchmark?.refresh();
-      radarFilters.benchmark?.render();
-      $("review-balance-panel").classList.toggle("hidden",!enabled);
-      $("monthly-nps-note").classList.toggle("hidden",!enabled);
-      $("monthly-pulse-description").textContent=translate(enabled?"Histórico hasta el mes seleccionado · rating consolidado · rating y valoraciones por market · NPS de reseñas":"Histórico hasta el mes seleccionado · rating consolidado · rating y valoraciones por market");
-      renderMonthlyReviewTitles(state.periodYear&&state.periodMonth?`${state.periodYear}-${state.periodMonth}`:"");
-      if(!changed)return;
-      reviewModeEpoch++;
-      for(const key of reviewPendingScopes.keys())if(isReviewModeRequest(JSON.parse(key)[0]))reviewPendingScopes.delete(key);
-      for(const key of reviewResponses.keys())if(isReviewModeRequest(JSON.parse(key)[0]))reviewResponses.delete(key);
-      benchmarkNpsRequest++;
-      annualNpsRequest++;annualNpsKey="";annualNpsData=null;resizeReviewBalance=null;
-      $("annual-nps-chart").replaceChildren();$("annual-nps-chart").setAttribute("aria-busy","false");
-      exportSheets.analytics.delete("Evolución del NPS de reseñas");
-      exportSheets.benchmark.clear();
-      exportSheets.evolution.delete("Pulso mensual");
-      resetMonthlyReviews();evolutionRender=null;
-      analyticsRequest++;analyticsLoading=false;pendingAnalyticsKey=renderedAnalyticsKey="";
-      heatmapRequest++;heatmapLoading=false;pendingHeatmapKey=renderedHeatmapKey="";
-      $("review-heatmap").setAttribute("aria-busy","false");
-      hideChartTooltip();
-      if(rerender&&state.meta)queueMicrotask(()=>{
-        if(state.view==="benchmark")renderBenchmark();
-        else if(state.view==="evolution")renderEvolution();
-        else if(state.view==="analytics")loadAnalytics();
-      });
-    }
+    const reviewResponseKey=(method,scope)=>JSON.stringify([method,Object.keys(scope).sort().map(field=>[field,scope[field]])]);
     const hasReviewResponse=(method,scope)=>reviewResponses.get(reviewResponseKey(method,scope))?.expires>Date.now();
-    const hasFreshReviewResponse=(method,scope)=>{const hit=reviewResponses.get(reviewResponseKey(method,scope));return hit?.expires>Date.now()&&hit.value.timing?.freshness!=="stale"};
+    const hasFreshReviewResponse=(method,scope)=>{const hit=reviewResponses.get(reviewResponseKey(method,scope));return hit?.expires>Date.now()&&hit.value.timing?.freshness!=="stale"&&hit.value.reviewMix?.freshness!=="stale"};
     function fetchReviewData(method,scope,snapshotOnly=false,refresh=false){
-      if(!reviewNpsEnabled&&isReviewNpsRequest(method))return Promise.resolve(null);
-      const epoch=reviewModeEpoch;
       const key=reviewResponseKey(method,scope);
       const hit=reviewResponses.get(key);
       if(!refresh&&hit&&hit.expires>Date.now()){
@@ -786,27 +767,25 @@
       }
       if(!hit||hit.expires<=Date.now())reviewResponses.delete(key);
       const waiting=reviewPendingScopes.get(key);
-      if(waiting?.until>Date.now())return snapshotOnly?Promise.resolve(null):Promise.reject(reviewPendingError(waiting.until-Date.now(),waiting.reason,waiting.contract));
+      if(waiting?.until>Date.now())return snapshotOnly?Promise.resolve(null):Promise.reject(reviewPendingError(waiting.until-Date.now(),waiting.reason,waiting.contract,waiting.reviewMix));
       reviewPendingScopes.delete(key);
       if(reviewRequests.has(key)){
         trackUsage("PERFORMANCE",state.view,method,"SHARED 0 OK");
         const {promise,prefetch}=reviewRequests.get(key);
-        return snapshotOnly||!prefetch?promise:promise.then(value=>isReviewModeRequest(method)&&epoch!==reviewModeEpoch?null:value??fetchReviewData(method,scope,false,refresh),()=>isReviewModeRequest(method)&&epoch!==reviewModeEpoch?null:fetchReviewData(method,scope,false,refresh));
+        return snapshotOnly||!prefetch?promise:promise.then(value=>value??fetchReviewData(method,scope,false,refresh),()=>fetchReviewData(method,scope,false,refresh));
       }
       const request=callServer(method,scope,snapshotOnly).then(value=>{
-        if(isReviewModeRequest(method)){
-          if(epoch!==reviewModeEpoch)return null;
-          if(typeof value?.reviewNpsEnabled==="boolean"&&value.reviewNpsEnabled!==reviewNpsEnabled){
-            applyReviewNpsMode(value.reviewNpsEnabled);return null;
-          }
-        }
         if(value==null)return null;
+        if(value.reviewMix){
+          const mix=value.reviewMix, ttl=mix.freshness==="stale"?Math.min(reviewResponseTtl,reviewStaleRemaining(mix)):reviewResponseTtl;
+          value={...value,reviewMix:{...mix,expires:Date.now()+ttl}};
+        }
         if(value.reviewPending){
           if(snapshotOnly)return null;
           const delay=Math.max(5000,Math.min(300000,Number(value.retryAfterMs)||30000));
-          reviewPendingScopes.set(key,{until:Date.now()+delay,reason:value.pendingReason,contract:value.timing?.reviewContract});
+          reviewPendingScopes.set(key,{until:Date.now()+delay,reason:value.pendingReason,contract:value.timing?.reviewContract,reviewMix:value.reviewMix});
           if(reviewPendingScopes.size>32)reviewPendingScopes.delete(reviewPendingScopes.keys().next().value);
-          throw reviewPendingError(delay,value.pendingReason,value.timing?.reviewContract);
+          throw reviewPendingError(delay,value.pendingReason,value.timing?.reviewContract,value.reviewMix);
         }
         reviewPendingScopes.delete(key);
         const stale=value.timing?.freshness==="stale"?reviewStaleRemaining(value.timing):reviewResponseTtl;
@@ -825,7 +804,7 @@
       }));
     }
     function validateBootstrap(data){if(!data||!data.meta||!Array.isArray(data.snapshot)||!Array.isArray(data.trends))throw new Error(translate("El servidor ha devuelto una respuesta incompleta. Actualiza el despliegue de EDC Market Pulse."));return data}
-    async function loadBootstrap(){if(state.bootstrapLoading)return;state.bootstrapLoading=true;const loader=$("loader");loader.classList.remove("done","failed");$("loader-title").textContent="Preparando EDC Market Pulse…";$("loader-detail").classList.add("hidden");$("loader-retry").classList.add("hidden");try{const data=validateBootstrap(await callServer("bootstrap"));state.meta=data.meta;applyReviewNpsMode(data.reviewNpsEnabled,false);state.userContext=data.userContext||{email:"",isAdmin:false};if(Array.isArray(data.reviewSegments)){state.reviewSegments=data.reviewSegments;reviewSegments=Promise.resolve(data.reviewSegments)}state.snapshot=data.snapshot;benchmarkModels.clear();state.trends=data.trends;state.consolidated=data.consolidated||null;state.trendsLoading=false;state.trendCache.clear();state.trendCache.set("ALL|ALL|ALL|BBVA|18",state.trends);state.country=browserMarket();if(state.country==="ALL")state.country=data.meta.countries.find(item=>item.code==="ES")?.code||data.meta.countries[0]?.code;configureAdminNavigation();renderRunStatus();renderDashboard();startUsageTracking();$("footer-version").textContent=`Contrato ${data.meta.codeVersion} · Web ${data.meta.webVersion||"1"}`;loader.classList.add("done");warmViewsAfterBootstrap()}catch(error){showStartupFailure(error)}finally{state.bootstrapLoading=false}}
+    async function loadBootstrap(){if(state.bootstrapLoading)return;state.bootstrapLoading=true;const loader=$("loader");loader.classList.remove("done","failed");$("loader-title").textContent="Preparando EDC Market Pulse…";$("loader-detail").classList.add("hidden");$("loader-retry").classList.add("hidden");try{const data=validateBootstrap(await callServer("bootstrap"));state.meta=data.meta;state.userContext=data.userContext||{email:"",isAdmin:false};if(Array.isArray(data.reviewSegments)){state.reviewSegments=data.reviewSegments;reviewSegments=Promise.resolve(data.reviewSegments)}state.snapshot=data.snapshot;benchmarkModels.clear();state.trends=data.trends;state.consolidated=data.consolidated||null;state.trendsLoading=false;state.trendsUnavailable=false;state.trendCache.clear();state.trendCache.set("ALL|ALL|ALL|BBVA|18",state.trends);state.country=browserMarket();if(state.country==="ALL")state.country=data.meta.countries.find(item=>item.code==="ES")?.code||data.meta.countries[0]?.code;configureAdminNavigation();renderRunStatus();renderDashboard();startUsageTracking();$("footer-version").textContent=`Contrato ${data.meta.codeVersion} · Web ${data.meta.webVersion||"1"}`;loader.classList.add("done");warmViewsAfterBootstrap()}catch(error){showStartupFailure(error)}finally{state.bootstrapLoading=false}}
     function showStartupFailure(error){const loader=$("loader");if(!loader)return;loader.classList.remove("done");loader.classList.add("failed");$("loader-title").textContent="No hemos podido iniciar EDC Market Pulse";$("loader-detail").textContent=error?.message||String(error);$("loader-detail").classList.remove("hidden");$("loader-retry").classList.remove("hidden")}
 
     let usageSession="";
@@ -972,16 +951,21 @@
       const cached=cachedTrendRows(request);
       if(cached){
         trackUsage("PERFORMANCE",state.view,"trends","CACHE 0 OK");
-        state.trends=cached;state.trendsLoading=false;renderDashboard();
+        state.trends=cached;state.trendsLoading=false;state.trendsUnavailable=false;renderDashboard();
         trackReady("evolution","Mostrar pulso mensual",started);
         return;
       }
-      state.trendsLoading=true;renderEvolution();
+      // Bootstrap already contains BBVA history across markets. Never leave
+      // another market's previous selection on screen while the full RPC runs.
+      const bootstrap=state.trendCache.get("ALL|ALL|ALL|BBVA|18")||[];
+      state.trends=request.countryCode?bootstrap.filter(row=>row.countryCode===request.countryCode):bootstrap;
+      state.trendsLoading=true;state.trendsUnavailable=false;
+      resetMonthlyReviews();renderEvolution();
       try{
         const rows=await fetchTrends(request);
-        if(token===state.trendToken)state.trends=rows;
+        if(token===state.trendToken){if(!Array.isArray(rows))throw new Error("Histórico de ratings incompleto");state.trends=rows;}
       }catch(error){
-        if(token===state.trendToken){state.trends=[];showError(error)}
+        if(token===state.trendToken){state.trendsUnavailable=true;showError(error)}
       }finally{
         if(token===state.trendToken){state.trendsLoading=false;renderDashboard();if(cachedTrendRows(request))trackReady("evolution","Mostrar pulso mensual",started)}
       }
@@ -995,70 +979,115 @@
     const evolutionContext=()=>selectionContext(trendScope());
 
     function marketLinkAttributes(item,code){const store=D.config.storeLabels[item.platform]||"market",country=countryLabel(code||item.countryCode);return` href="${U.esc(item.storeUrl)}" target="_blank" rel="noopener noreferrer" title="Abrir ficha web de ${U.esc(store)} para ${U.esc(country)}" aria-label="Abrir ${U.esc(store)} web: ${U.esc(D.appName(item))}, ${U.esc(country)}, rating ${fmt(item.rating,2)}"`}
-    let monthlyPulse;
+    let monthlyMixRun;
     function monthlyReviewScope(analysisMonth){
       return {...selection(),analysisMonth,panel:"monthly",audience:monthlyFilters.audience,
         inferGeography:monthlyFilters.inferGeography,entity:state.evolutionApp,language:appLanguage,segment:""};
     }
-    function renderMonthlyMatrix(period,trends){
-      if(state.trendsLoading){
-        $("monthly-shared-note").classList.add("hidden");
-        $("monthly-matrix-meta").textContent="Actualizando cierres";
-        $("monthly-matrix").innerHTML=U.loading("Preparando el pulso mensual","");
-        return;
-      }
-      const selected={...selection(),app:state.evolutionApp};
-      const model=D.monthlyRatingMatrix(trends,state.snapshot,selected,period,mobileViewport.matches?2:6,mobileViewport.matches);
-      const npsReady=reviewNpsEnabled&&monthlyPulse?.key===JSON.stringify(monthlyReviewScope(period));
-
-      const points=new Map((npsReady?monthlyPulse.points:[]).map(row=>[row.country+"|"+row.month,row]));
-      if(reviewNpsEnabled)for(const row of model.rows)for(const cell of row.cells){
-        const point=points.get(row.countryCode+"|"+cell.month);
-        cell.nps=point?.balance??null;
-        if(point)cell.npsSample=reviewNpsSample(point);
-        const previous=points.get(row.countryCode+"|"+D.previousCalendarMonth(cell.month))?.balance;
-        cell.npsDelta=D.finite(cell.nps)&&D.finite(previous)?cell.nps-previous:null;
-      }
-      $("monthly-shared-note").classList.toggle("hidden",!model.hasSharedAndroid);
-      $("monthly-matrix-meta").textContent=model.periods.length?`${model.periods.length} meses hasta ${monthLabel(model.periods.at(-1))} · ${D.config.platformLabels.ALL}`:"Sin cierres";
-      $("monthly-matrix").innerHTML=C.monthlyMatrix(model,{format:fmt,integer,compactInteger,monthLabel,signed,translate,currentMonth:reviewDates().end.slice(0,7),reviewNpsEnabled,npsReady:npsReady||!state.evolutionApp,
-        showScopes:state.country==="ALL"});
-      if(npsReady)appendReviewFreshness($("monthly-matrix"),monthlyPulse.timing);
-      const columns=["Mes","Rating consolidado","Variación",...(reviewNpsEnabled?["NPS de reseñas (pp)","Variación NPS (pp)"]:[]),
-        ...model.platforms.flatMap(platform=>[`Rating ${platform}`,`Valoraciones ${platform}`])];
-      setExportSheet("evolution","Pulso mensual",state.country,
-        [["Mes de cierre",period],["Aplicación",state.evolutionApp],["Comentarios",reviewFilterLabel("audience",monthlyFilters.audience)],
-          ["Inferir datos",reviewFilterLabel("inferGeography",monthlyFilters.inferGeography)],
-          ...(npsReady&&monthlyPulse.timing?.asOf?[["NPS · Datos hasta",monthlyPulse.timing.asOf]]:[])],
-        state.country==="ALL"?["Geografía",...columns]:columns,
-        model.rows.flatMap(row=>row.cells.map(cell=>[...(state.country==="ALL"?[row.country]:[]),cell.month,cell.rating,cell.delta,
-          ...(reviewNpsEnabled?[cell.nps,cell.npsDelta]:[]),...cell.platforms.flatMap(item=>[item.rating,item.value])])));
+    function monthlyMixScope(period){
+      const {language,segment,...scope}=monthlyReviewScope(period);
+      return {...scope,panel:"voice"};
     }
-    function renderNewReviewImpact(period,trends){
-      if(state.trendsLoading){
-        $("new-review-meta").textContent=translate("Actualizando cierres");
-        $("new-review-impact").innerHTML=U.loading(translate("Calculando la voz nueva del mes"),"");
-        return;
+    function currentMonthlyMix(period){
+      const hit=reviewResponses.get(reviewResponseKey("review:analytics",monthlyMixScope(period)));
+      return hit?.expires>Date.now()?hit.value.reviewMix:null;
+    }
+    let monthlyVoiceCache, monthlyVoiceRendered;
+    function monthlyVoiceModels(period,trends){
+      const selected={...selection(),app:state.evolutionApp};
+      const key=JSON.stringify([selected,period,mobileViewport.matches,state.meta?.dataDate]);
+      if(monthlyVoiceCache?.key===key&&monthlyVoiceCache.trends===state.trends&&monthlyVoiceCache.snapshot===state.snapshot)return monthlyVoiceCache;
+      const published=trends||withPublishedRatings(state.trends,selection());
+      const limit=mobileViewport.matches?2:6;
+      const matrix=D.monthlyRatingMatrix(published,state.snapshot,selected,period,limit,mobileViewport.matches);
+      const history=D.monthlyNewReviewHistory(published,state.snapshot,selected,period,limit,mobileViewport.matches);
+      return monthlyVoiceCache={key,trends:state.trends,snapshot:state.snapshot,matrix,history};
+    }
+    function renderMonthlyVoice(period,trends){
+      const {matrix:base,history}=monthlyVoiceModels(period,trends);
+      const mix=currentMonthlyMix(period);
+      // A published review-only month is useful even if no rating was captured.
+      // Extend the calendar, never shift the already computed rating cells.
+      const limit=mobileViewport.matches?2:6;
+      const periods=D.monthlyCalendarPeriods([...base.periods,...(mix?.points||[]).map(point=>point.month).filter(month=>month<=period)],period,limit,mobileViewport.matches);
+      const matrix=periods.join("|")===base.periods.join("|")?base:{...base,periods,rows:base.rows.map(row=>{
+        const byMonth=new Map(base.periods.map((month,index)=>[month,row.cells[index]]));
+        return {...row,cells:periods.map(month=>byMonth.get(month))};
+      })};
+      const points=(mix?.points||[]).filter(point=>periods.includes(point.month));
+      const ratingNote=$("monthly-ratings-note");
+      if(ratingNote){
+        ratingNote.textContent=state.trendsLoading?translate("Histórico de ratings en carga · se muestran los datos disponibles."):state.trendsUnavailable?translate("Histórico de ratings incompleto · se muestran los datos disponibles."):"";
+        ratingNote.classList.toggle("hidden",!ratingNote.textContent);
       }
-      const model=D.monthlyNewReviewHistory(trends,state.snapshot,{...selection(),app:state.evolutionApp},period,mobileViewport.matches?2:6,mobileViewport.matches);
-      $("new-review-meta").textContent=model.periods.length?`${monthLabel(model.periods[0])} → ${monthLabel(model.periods.at(-1))} · ${countryLabel(state.country)}`:translate("Sin cierres");
-      $("new-review-impact").innerHTML=C.newReviewImpact(model,{format:fmt,integer,signed,monthLabel,currentMonth:reviewDates().end.slice(0,7),showScopes:state.country==="ALL",translate});
-      // Export the same visible platform/listing history, not the weighted total
-      // as additional detail rows (which would double-count the listing volume).
-      setExportSheet("evolution","Voz nueva del mes",state.country,
-        [["Mes de cierre",period],["Aplicación",state.evolutionApp]],
-        ["Mes","Aplicación (clave)","Plataforma","Geografía","Alcance de la ficha","Rating anterior","Rating actual","Rating del mes","Valoraciones","Efecto","Procedencia del volumen","Motivo sin estimación"],
-        model.blocks.flatMap(block=>block.rows.flatMap(series=>series.cells.map((row,index)=>[model.periods[index],series.appKey,block.platform,row?.scopeLabel||row?.country||series.scopeLabel||series.country,D.monthlyVoiceScope(row||series),row?.previousRating??"N/D",row?.currentRating??"N/D",row?.rating??"N/D",row?.newReviews??"N/D",row?.impact??"N/D",row?D.monthlyVoiceVolumeDetail(row):"Sin dato",row?.available?"":row?.reason||"MISSING_BASE"]))));
+      $("monthly-shared-note").classList.toggle("hidden",!matrix.hasSharedAndroid);
+      $("monthly-matrix-meta").textContent=periods.length?`${monthLabel(periods[0])} → ${monthLabel(periods.at(-1))} · ${countryLabel(state.country)}${state.evolutionApp?" · "+state.evolutionApp:""}`:translate("Sin cierres");
+      const reportRows=mobileViewport.matches?null:[];
+      const target=$("monthly-matrix");
+      const renderKey=JSON.stringify([monthlyMixScope(period),mobileViewport.matches]);
+      const scroll=monthlyVoiceRendered?.key===renderKey?target.querySelector?.(".monthly-matrix-scroll")?.scrollLeft:0;
+      target.innerHTML=C.monthlyVoice(matrix,history,{format:fmt,integer,compactInteger,monthLabel,signed,translate,countryLabel,currentMonth:reviewDates().end.slice(0,7),reviewMix:points,showScopes:state.country==="ALL",exportRows:reportRows,
+        pending:state.trendsLoading||!mix&&Boolean(state.evolutionApp)&&!(monthlyMixRun?.key===JSON.stringify(monthlyMixScope(period))&&monthlyMixRun.failed===true)});
+      if(scroll){const wrapper=target.querySelector?.(".monthly-matrix-scroll");if(wrapper)wrapper.scrollLeft=scroll;}
+      monthlyVoiceRendered={key:renderKey,periods};
+      if(reportRows)setExportSheet("evolution","Voz nueva mes a mes",state.country,
+        [["Mes de cierre",period],["Aplicación",state.evolutionApp],["Plataforma",selection().platform],
+          ["Comentarios",reviewFilterLabel("audience",monthlyFilters.audience)],["Inferir datos",reviewFilterLabel("inferGeography",monthlyFilters.inferGeography)],
+          ["Ratings: fecha de recopilación",state.meta?.dataDate||""],["Estado de ratings",state.trendsLoading?"Histórico en carga":state.trendsUnavailable?"Histórico incompleto":"Disponible"],
+          ["Reseñas: datos hasta",mix?.asOf||""],["Estado de reseñas",mix?(mix.freshness==="stale"?"Actualización pendiente":points.length?"Disponible":"Sin muestra publicada"):"Pendiente o no disponible"],
+          ["Base de los porcentajes","Reseñas capturadas, no valoraciones del mes"],
+          ["Efecto","Nota estimada del mes menos rating acumulado anterior"],
+          ["Variaciones","Mismos chips de la tabla; valores numéricos en puntos"],
+          ["Precisión","Datos numéricos originales; porcentajes redondeados a enteros. Celdas vacías = sin dato."]],
+        ["Geografía","Plataforma","Ámbito","Indicador","Unidad",...periods],
+        reportRows.map(([code,...values])=>[code==="ALL"?"Todas":countryLabel(code),...values]));
+      else exportSheets.evolution.delete("Voz nueva mes a mes");
+    }
+
+    // Independent compact request. The matrix and its export never await it;
+    // heavy functional analytics cannot block or clear these published counts.
+    async function loadMonthlyMix(period){
+      const scope=monthlyMixScope(period),key=JSON.stringify(scope),note=$("monthly-mix-note");
+      if(monthlyMixRun?.key===key&&monthlyMixRun.loading)return;
+      if(monthlyMixRun?.key!==key)cancelReviewRetry(note);
+      cancelReviewFreshness(note);
+      const run=monthlyMixRun={key,loading:true};
+      const current=()=>state.view==="evolution"&&monthlyMixRun===run&&JSON.stringify(monthlyMixScope(period))===key;
+      const before=currentMonthlyMix(period);
+      const showMix=mix=>{
+        const visibleMonths=monthlyVoiceRendered?.periods||[];
+        const hasPoints=(mix.points||[]).some(point=>visibleMonths.includes(point.month));
+        note.textContent=translate(mix.freshness==="stale"?"Reseñas capturadas hasta {date} · actualización pendiente.":hasPoints?"Reseñas capturadas hasta {date} · según filtros.":"Sin muestra de reseñas publicada para los meses y filtros visibles.",{date:dateLabel(mix.asOf)});
+      };
+      note.classList.remove("hidden");
+      if(before)showMix(before);
+      else note.textContent=translate("Distribución de reseñas pendiente. Los demás indicadores siguen disponibles.");
+      try{
+        const data=await fetchReviewData("review:analytics",scope);
+        if(!current())return;
+        if(!data?.reviewMix)throw reviewPendingError(30000,"publication",data?.timing?.reviewContract);
+        cancelReviewRetry(note);
+        if(before!==data.reviewMix)renderMonthlyVoice(period);
+        showMix(data.reviewMix);
+        if(data.timing?.freshness==="stale")watchReviewFreshness(note,"review:analytics",scope,data,()=>{
+          // Repaint only the affected table, using the exact current cached
+          // publication (or omitting expired counts). Ratings stay visible.
+          renderMonthlyVoice(period);
+          return loadMonthlyMix(period);
+        },current);
+      }catch(error){
+        if(!current())return;
+        run.failed=true;
+        if(!currentMonthlyMix(period)&&(before||!$("monthly-matrix").querySelector?.("table")))renderMonthlyVoice(period);
+        renderReviewRetry(note,error,()=>loadMonthlyMix(period),{key:"voice:"+key,loading:"Distribución de reseñas pendiente. Los demás indicadores siguen disponibles.",current,compact:true});
+      }finally{if(monthlyMixRun===run)run.loading=false;}
     }
 
     const benchmarkModels=new Map();
-    let benchmarkNps=false, benchmarkNpsRequest=0;
     function renderBenchmark(){
       const started=performance.now();
       radarFilters.benchmark.render();
       renderDashboardMarkets("benchmark");
-      if(reviewNpsEnabled&&benchmarkNps)return renderNpsBenchmark();
-      benchmarkNpsRequest++;
       const key=JSON.stringify([state.country,state.benchmarkSegment,state.benchmarkWeighted,appLanguage]);
       if(!benchmarkModels.has(key)){
         const rows=D.selectionRows(state.snapshot,selection(),state.benchmarkSegment,true).filter(row=>D.finite(row.rating));
@@ -1086,39 +1115,7 @@
         ["Posición","Aplicación","Rating","Variación a 30 días","Market"],
         D.rankRows(rows).map(row=>[row.computedRank,D.appName(row),row.rating,row.delta30d,row.storeUrl]));
     }
-    async function renderNpsBenchmark(){
-      if(!reviewNpsEnabled)return;
-      const token=++benchmarkNpsRequest, country=state.country, segment=state.benchmarkSegment;
-      const scope={country,analysisMonth:state.meta.dataDate.slice(0,7)};
-      const target=$("benchmark-grid");
-      exportSheets.benchmark.clear();
-      if(!hasReviewResponse("review:ranking",scope))target.innerHTML=U.loading(translate("Cargando NPS de reseñas"));
-      try{
-        const data=await fetchReviewData("review:ranking",scope);
-        if(token!==benchmarkNpsRequest||!benchmarkNps||!reviewNpsEnabled||!data)return;
-        const rows=D.selectionRows(state.snapshot,selection(),segment,true).filter(row=>D.isCriticalPlatform(row.platform));
-        const groups=D.groupBy(rows,row=>row.countryCode);
-        const points=new Map(data.rows.map(point=>[JSON.stringify([point.country,point.entity]),point]));
-        target.innerHTML=Object.entries(groups).map(([code,apps])=>{
-          const unique=new Map(apps.map(row=>[D.appName(row),row]));
-          const ranked=D.rankReviewNpsRows([...unique].map(([entity,row])=>{
-            const point=points.get(JSON.stringify([code,entity]));
-            return {...row,storeUrl:"",rating:point?.balance??null,total:point?.total||0,promoters:point?.promoters||0,detractors:point?.detractors||0,nps:true};
-          }));
-          setExportSheet("benchmark",countryLabel(code),code,
-            [["Ranking","NPS de reseñas"],["Mes",scope.analysisMonth],["Tipo de entidad",D.config.segmentLabels[segment]]],
-            ["Posición","Aplicación","NPS (pp)","Reseñas","Promotoras","Detractoras"],
-            ranked.map(row=>[row.computedRank,D.appName(row),row.rating,row.total,row.promoters,row.detractors]));
-          return `<article class="benchmark-country" aria-label="${U.esc(countryLabel(code))}">${country==="ALL"?`<h3>${U.esc(countryLabel(code))}</h3>`:""}<section class="platform-board"><header class="platform-head"><strong>${platformIcon("iOS")}${platformIcon("Android")}iOS + Android</strong></header><ol class="rank-list">${ranked.map(renderRankRow).join("")}</ol></section></article>`;
-        }).join("")||U.empty("Benchmark sin datos","Selecciona otra geografía o benchmark.");
-        $("benchmark-context").textContent=translate("NPS de reseñas")+" · "+monthLabel(scope.analysisMonth);
-        appendReviewFreshness(target,data.timing);
-        cancelReviewRetry(target);
-        if(data.timing?.freshness==="stale")watchReviewFreshness(target,"review:ranking",scope,data,renderNpsBenchmark,()=>state.view==="benchmark"&&token===benchmarkNpsRequest&&benchmarkNps&&reviewNpsEnabled);
-      }catch(error){if(token===benchmarkNpsRequest)renderReviewRetry(target,error,renderNpsBenchmark,{key:"ranking:"+JSON.stringify([scope,segment]),loading:"Cargando NPS de reseñas",current:()=>state.view==="benchmark"&&token===benchmarkNpsRequest&&benchmarkNps&&reviewNpsEnabled})}
-    }
-    const renderPlatformBoard=(platform,rows,icons)=>`<section class="platform-board"><header class="platform-head"><strong>${icons.map(platformIcon).join("")}${U.esc(translate(platform))}</strong><span>${rows.length} apps</span></header><ol class="rank-list">${D.rankRows(rows).map(renderRankRow).join("")}</ol></section>`;
-    function renderRankRow(row){const linked=Boolean(row.storeUrl),tag=linked?"a":"div";return`<li class="rank-item"><${tag} class="rank-row${row.isBbva?" bbva":""}${linked?" market-link":""}"${linked?marketLinkAttributes(row,row.countryCode):""}><span class="rank-number">${row.computedRank??"—"}</span>${appLogo(row)}<div class="app-info"><strong>${U.esc(D.appName(row))}</strong><span>${row.isBbva?"BBVA Empresas":row.segment==="BANK"?"Banca":"Fintech / Neobanco"}</span></div><div class="rank-metric"><strong>${fmt(row.rating,row.nps?1:2)}${row.nps&&D.finite(row.rating)?" pp":""}</strong><span class="${row.delta30d>0?"delta-up":row.delta30d<0?"delta-down":""}">${row.nps?integer(row.total)+" "+translate("Reseñas"):signed(row.delta30d)}</span></div>${linked?`<span class="rank-open" aria-hidden="true"><span>Market</span>${U.icon("external")}</span>`:""}</${tag}></li>`}
+    function renderRankRow(row){const linked=Boolean(row.storeUrl),tag=linked?"a":"div";return`<li class="rank-item"><${tag} class="rank-row${row.isBbva?" bbva":""}${linked?" market-link":""}"${linked?marketLinkAttributes(row,row.countryCode):""}><span class="rank-number">${row.computedRank??"—"}</span>${appLogo(row)}<div class="app-info"><strong>${U.esc(D.appName(row))}</strong><span>${row.isBbva?"BBVA Empresas":row.segment==="BANK"?"Banca":"Fintech / Neobanco"}</span></div><div class="rank-metric"><strong>${fmt(row.rating,2)}</strong><span class="${row.delta30d>0?"delta-up":row.delta30d<0?"delta-down":""}">${signed(row.delta30d)}</span></div>${linked?`<span class="rank-open" aria-hidden="true"><span>Market</span>${U.icon("external")}</span>`:""}</${tag}></li>`}
     function appLogo(row){const url=state.meta.logos?.[row.appKey];return`<span class="app-logo">${url?`<img src="${U.esc(url)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">`:""}<b>${U.esc(initials(D.appName(row)))}</b></span>`}
 
     let reviewsRequest=0, reviewTotals, reviewPage=0, renderedReviewKey="", pendingReviewKey="";
@@ -1149,12 +1146,11 @@
     const initialSubscribers=()=>({query:"",countries:["ANY"],platforms:["ANY"],status:"ALL",newsletter:""});
     let reviewDrilldown=null, analyticsRequest=0, reviewSegments, reviewSelection=null, reviewTopics={};
     const defaultAnalyticsEntity="BBVA Empresas";
-    let analyticsSelection=null, analyticsEntity=defaultAnalyticsEntity, resizeReviewBalance;
+    let analyticsSelection=null, analyticsEntity=defaultAnalyticsEntity;
     let annualTrends=[], annualYears=[], heatmapSegment="DETRACTOR", annualAppControl;
-    let annualNpsRequest=0, annualNpsKey="", annualNpsData;
     const monthlyFilterDefaults={audience:"",inferGeography:"YES"};
     let monthlyFilters={...monthlyFilterDefaults};
-    let monthlyRequest=0, monthlyReviewKey="", monthlyBalanceKey="";
+    let monthlyRequest=0, monthlyReviewKey="";
     const analyticsInitial=()=>({country:browserMarket(),year:reviewDates().end.slice(0,4),audience:""});
     const annualScope=()=>analyticsSelection||analyticsInitial();
     function annualDates(year){
@@ -1170,16 +1166,17 @@
       const steps=[
         ()=>fetchTrends(trendRequest(),true),
         ()=>fetchReviewData("review:page",{...reviewScope(),language:appLanguage,page:reviewPage},true),
-        ()=>reviewNpsEnabled?fetchReviewData("review:nps",annualNpsScope(annualScope()),true):null,
-        ()=>{
-          const rows=cachedTrendRows(trendRequest());
-          if(!rows)return;
+        ...[monthlyMixScope,monthlyReviewScope].map(scopeFor=>()=>{
+          const cached=cachedTrendRows(trendRequest());
+          // The compact voice prewarm does not depend on the complete trend cache.
+          if(!cached&&scopeFor!==monthlyMixScope)return;
+          const rows=cached||state.trendCache.get("ALL|ALL|ALL|BBVA|18")||[];
           const app=state.evolutionApp;
           if(!app)return;
           const period=D.periodModel(D.trendRows(withPublishedRatings(rows,selection()),{...selection(),app}),state.periodYear,state.periodMonth);
-          const analysisMonth=period.period||reviewDates().end.slice(0,7);
-          return fetchReviewData("review:analytics",monthlyReviewScope(analysisMonth),true);
-        },
+          const analysisMonth=!cached&&state.periodYear&&state.periodMonth?`${state.periodYear}-${state.periodMonth}`:period.period||reviewDates().end.slice(0,7);
+          return fetchReviewData("review:analytics",scopeFor(analysisMonth),true);
+        }),
         ()=>fetchReviewData("review:analytics",annualIndicatorsRequest(annualScope()),true)
       ];
       function schedule(){
@@ -1209,10 +1206,10 @@
       const benchmarkDefaults=()=>({segment:"BANK",ranking:"MARKET"});
       radarFilters.benchmark=create($("benchmark-filters"),{
         initial:benchmarkDefaults,all:()=>({segment:"ALL",ranking:"MARKET"}),
-        applied:()=>({segment:state.benchmarkSegment,ranking:benchmarkNps?"NPS":state.benchmarkWeighted?"WEIGHTED":"MARKET"}),
+        applied:()=>({segment:state.benchmarkSegment,ranking:state.benchmarkWeighted?"WEIGHTED":"MARKET"}),
         alwaysChips:["segment","ranking"],
         commit:({segment,ranking})=>{
-          state.benchmarkSegment=segment;state.benchmarkWeighted=ranking==="WEIGHTED";benchmarkNps=reviewNpsEnabled&&ranking==="NPS";
+          state.benchmarkSegment=segment;state.benchmarkWeighted=ranking==="WEIGHTED";
           renderDashboard();
         }
       });
@@ -1459,7 +1456,7 @@
     const annualReviewRequest=(scope,entity=analyticsEntity,segment=heatmapSegment)=>({...scope,segment,entity,language:appLanguage,panel:"heatmap"});
     // Separate cache/RPC identities; the annual KPIs always include all stars.
     const annualIndicatorsRequest=scope=>({...annualReviewRequest(scope,analyticsEntity,"DETRACTOR"),panel:"indicators"});
-    const annualNpsScope=scope=>({country:scope.country,year:scope.year,audience:scope.audience,inferGeography:scope.inferGeography});
+
     let pendingAnalyticsKey="",renderedAnalyticsKey="",annualRatingLoadedKey="";
     let heatmapRequest=0,heatmapLoading=false,pendingHeatmapKey="",renderedHeatmapKey="";
     async function loadAnnualHeatmap(scope,dates){
@@ -1505,7 +1502,6 @@
       if(pendingAnalyticsKey===key)return;
       const sameView=renderedAnalyticsKey===key;
       if(!localOnly&&sameView&&annualRatingLoadedKey===key&&hasFreshReviewResponse("review:analytics",request)){
-        if(reviewNpsEnabled&&!hasFreshReviewResponse("review:nps",annualNpsScope(scope)))loadAnnualNps(scope,dates);
         trackReady("analytics","Mostrar análisis anual",started);return;
       }
       const showLoading=!sameView&&!hasReviewResponse("review:analytics",request);
@@ -1516,7 +1512,6 @@
       const token=++analyticsRequest, target=$("review-annual"), entityControl=$("analytics-entity");
       const period=annualPeriodLabel(scope.year);
       $("annual-rating-title").textContent=translate("Evolución del rating {period}",{period});
-      $("annual-nps-title").textContent=translate("Evolución del NPS de reseñas {period}",{period});
       $("annual-indicators-title").textContent=scope.year===reviewDates().end.slice(0,4)
         ?translate("Indicadores del acumulado del año hasta la fecha"):translate("Indicadores de {year}",{year:scope.year});
       radarFilters.analytics.render();
@@ -1527,7 +1522,6 @@
         $("annual-series").replaceChildren();
       }
       if(showLoading)target.innerHTML=U.loading(translate("Cargando indicadores de reseñas"));
-      if(reviewNpsEnabled)loadAnnualNps(scope,dates);
       try{
         let indicatorEntities=null,indicatorData=null,ratingAvailable=annualRatingLoadedKey===key;
         const updateEntityOptions=()=>{
@@ -1624,61 +1618,10 @@
     function annualPeriodLabel(year){
       return year===reviewDates().end.slice(0,4)?translate("en el acumulado del año hasta la fecha"):translate("en {year}",{year});
     }
-    async function loadAnnualNps(scope,dates){
-      if(!reviewNpsEnabled)return;
-      const request=annualNpsScope(scope);
-      const key=JSON.stringify(request), token=++annualNpsRequest, started=performance.now();
-      const target=$("annual-nps-chart");
-      $("review-balance-period").textContent=`${dateLabel(dates.start)} – ${dateLabel(dates.end)}`;
-      const reusable=key===annualNpsKey&&annualNpsData&&hasReviewResponse("review:nps",request);
-      if(!reusable){
-        resizeReviewBalance=null;
-        exportSheets.analytics.delete("Evolución del NPS de reseñas");
-        if(!hasReviewResponse("review:nps",request))target.innerHTML=U.loading(translate("Cargando NPS de reseñas"));
-        target.setAttribute("aria-busy","true");
-      }else renderAnnualNps(scope,dates,annualNpsData,analyticsEntity);
-      try{
-        const data=await fetchReviewData("review:nps",request);
-        if(token!==annualNpsRequest||!reviewNpsEnabled||!data)return;
-        if(!reusable||data!==annualNpsData)renderAnnualNps(scope,dates,data,analyticsEntity);
-        annualNpsKey=key;
-        annualNpsData=data;
-        cancelReviewRetry(target);
-        if(data.timing?.freshness==="stale")watchReviewFreshness(target,"review:nps",request,data,()=>{annualNpsKey="";return loadAnnualNps(scope,dates)},()=>state.view==="analytics"&&token===annualNpsRequest&&reviewNpsEnabled);
-        trackReady("analytics","Mostrar gráfico anual de NPS",started);
-      }catch(error){
-        if(token!==annualNpsRequest)return;
-        if(!reusable)renderReviewRetry(target,error,()=>loadAnnualNps(scope,dates),{key:"nps:"+key,loading:"Cargando NPS de reseñas",current:()=>state.view==="analytics"&&token===annualNpsRequest&&reviewNpsEnabled});
-      }finally{
-        if(token===annualNpsRequest)target.setAttribute("aria-busy","false");
-      }
-    }
-    function renderAnnualNps(scope,dates,data,app){
-      const compare=app==="ALL"&&isAnnualCountry(scope.country);
-      if(data.timing?.asOf&&data.timing.asOf<dates.end)dates={...dates,end:data.timing.asOf};
-      $("review-balance-period").textContent=`${dateLabel(dates.start)} – ${dateLabel(dates.end)}`;
-      const target=$("annual-nps-chart");
-      const filtered=data.monthly.filter(point=>compare||point.entity===app);
-      const monthlyEntityOptions=[...new Set(filtered.map(point=>point.entity))]
-        .sort((a,b)=>Number(b===defaultAnalyticsEntity)-Number(a===defaultAnalyticsEntity)||a.localeCompare(b,locale()));
-      resizeReviewBalance=renderReviewBalance(target,{monthly:filtered,monthlyEntityOptions},dates,compare);
-      appendReviewFreshness(target,data.timing);
-      const name="Evolución del NPS de reseñas";
-      exportSheets.analytics.delete(name);
-      if(!monthlyEntityOptions.length)return;
-      const months=Array.from({length:Number(dates.end.slice(5,7))},(_,i)=>`${scope.year}-${String(i+1).padStart(2,"0")}`);
-      const points=new Map(filtered.map(row=>[JSON.stringify([row.entity,row.month]),row.balance]));
-      setExportSheet("analytics",name,scope.country,
-        [...exportDates(dates),["Aplicación",annualEntityLabel(app)],["Comentarios",reviewFilterLabel("audience",scope.audience)],
-          ["Inferir datos",reviewFilterLabel("inferGeography",scope.inferGeography)]],
-        ["Mes",...monthlyEntityOptions.map(entity=>entity+" (pp)")],
-        months.map(month=>[month,...monthlyEntityOptions.map(entity=>points.get(JSON.stringify([entity,month])))]),true);
-    }
     function renderMonthlyReviewTitles(analysisMonth,current=reviewDates().end.slice(0,7)){
       const isCurrent=!analysisMonth||analysisMonth===current;
       const month=isCurrent?"":new Intl.DateTimeFormat(locale(),{month:"long",year:"numeric"}).format(new Date(`${analysisMonth}-15T12:00:00`));
-      $("review-gap-title").textContent=reviewNpsEnabled?translate("Brecha de NPS por bloque"):
-        translate(isCurrent?"Variaciones de los bloques funcionales en el mes en curso":"Variaciones de los bloques funcionales en {month}",{month});
+      $("review-gap-title").textContent=translate(isCurrent?"Variaciones de los bloques funcionales en el mes en curso":"Variaciones de los bloques funcionales en {month}",{month});
       $("review-examples-title").textContent=translate(isCurrent?"Ejemplos de reseñas, de las variaciones identificadas, del mes en curso":"Ejemplos de reseñas, de las variaciones identificadas, de {month}",{month});
     }
     async function loadMonthlyReviews(period){
@@ -1687,23 +1630,16 @@
       renderMonthlyReviewTitles(analysisMonth,current);
       const scope=monthlyReviewScope(analysisMonth);
       const key=JSON.stringify(scope);
-      const balanceKey=key;
       if(key===monthlyReviewKey&&(monthlyReviewsLoading||(Date.now()-monthlyReviewLoadedAt<reviewResponseTtl&&hasFreshReviewResponse("review:analytics",scope))))return;
       monthlyReviewKey=key;
       monthlyReviewsLoading=true;
-      for(const name of ["Brechas","Deltas bloques funcionales","Ejemplos del mes"])exportSheets.evolution.delete(name);
+      for(const name of ["Deltas bloques funcionales","Ejemplos del mes"])exportSheets.evolution.delete(name);
       const token=++monthlyRequest, gaps=$("review-deltas"), examples=$("review-examples");
       const gapPanel=$("review-gap-panel");
-      if(balanceKey!==monthlyBalanceKey){
-        monthlyBalanceKey="";
-        exportSheets.evolution.delete("NPS de reseñas");
-        exportSheets.evolution.delete("Comparativa NPS");
-      }
       gapPanel.classList.remove("hidden");
       gapPanel.setAttribute("aria-busy","true");
       if(!hasReviewResponse("review:analytics",scope)){
-        if(reviewNpsEnabled&&monthlyPulse===null)renderMonthlyMatrix(analysisMonth,withPublishedRatings(state.trends,selection()));
-        gaps.innerHTML=U.loading(translate(reviewNpsEnabled?"Cargando brechas y ejemplos":"Cargando bloques y ejemplos"),"");
+        gaps.innerHTML=U.loading(translate("Cargando bloques y ejemplos"),"");
         examples.replaceChildren();
         $("review-examples-panel").classList.add("hidden");
       }
@@ -1711,19 +1647,6 @@
         const data=await fetchReviewData("review:analytics",scope);
         if(token!==monthlyRequest||!data)return;
         const applied={country:scope.country,platform:scope.platform,start:data.window.start,end:data.window.end,segment:"",audience:scope.audience,inferGeography:scope.inferGeography};
-        if(reviewNpsEnabled&&balanceKey!==monthlyBalanceKey){
-          const {nps}=data;
-          monthlyPulse={key:balanceKey,points:data.monthlyByGeography||[],timing:data.timing};
-          renderMonthlyMatrix(analysisMonth,withPublishedRatings(state.trends,selection()));
-          const filters=[...exportDates(applied),["Mes",analysisMonth],["Aplicación",scope.entity],["Comentarios",reviewFilterLabel("audience",scope.audience)],["Inferir datos",scope.inferGeography==="NO"?"No":"Sí"]];
-          setExportSheet("evolution","Comparativa NPS",scope.country,filters,
-            ["Desde","Hasta","NPS de reseñas","Desde (mes anterior)","Hasta (mes anterior)","NPS anterior","Variación (pp)"],
-            [[nps.start,nps.end,nps.current,nps.previousStart,nps.previousEnd,nps.previous,nps.delta]]);
-          setExportSheet("evolution","NPS de reseñas",scope.country,filters,
-            ["Mes","Entidad","NPS (pp)","Promotoras","Detractoras","Reseñas","Geografía inferida o validada"],
-            data.monthly.map(row=>[row.month,row.entity,row.balance,row.promoters,row.detractors,row.total,row.assignedGeography]));
-          monthlyBalanceKey=balanceKey;
-        }
         if(data.deltas.length)renderReviewGaps(gaps,data,{...applied,app:scope.entity,segment:scope.segment});
         else gaps.innerHTML=U.empty(translate("Sin reseñas en el periodo reciente."),translate("No hay reseñas para esta selección."));
         appendReviewFreshness(gaps,data.timing);
@@ -1731,26 +1654,21 @@
         examples.innerHTML=data.examples.map(({review})=>renderReviewCard(review,data.topics)).join("");
         const recentFilters=[...exportDates({start:data.window.recent,end:applied.end}),["Mes",analysisMonth],
           ["Aplicación",scope.entity],["Comentarios",reviewFilterLabel("audience",scope.audience)],["Inferir datos",scope.inferGeography==="NO"?"No":"Sí"],["Sentimiento",reviewFilterLabel("segment",scope.segment)]];
-        const reviewGapColumns=activeReviewGapColumns();
-        setExportSheet("evolution",reviewNpsEnabled?"Brechas":"Deltas bloques funcionales",scope.country,recentFilters,
+        setExportSheet("evolution","Deltas bloques funcionales",scope.country,recentFilters,
           reviewGapColumns.map(column=>column.label),data.deltas.map(row=>reviewGapColumns.map(column=>column.value(row))));
         setExportSheet("evolution","Ejemplos del mes",scope.country,recentFilters,reviewExportHeader,
           data.examples.map(({review})=>reviewExportRow(review,data.topics)));
         monthlyReviewLoadedAt=Date.now();
         cancelReviewRetry(gaps);
         if(data.timing?.freshness==="stale")watchReviewFreshness(gaps,"review:analytics",scope,data,()=>{
-          monthlyReviewKey=monthlyBalanceKey="";monthlyReviewLoadedAt=0;monthlyPulse=null;
+          monthlyReviewKey="";monthlyReviewLoadedAt=0;
           return loadMonthlyReviews(analysisMonth);
         },()=>state.view==="evolution"&&token===monthlyRequest);
         trackReady("evolution","Mostrar reseñas mensuales",started);
       }catch(error){
         if(token!==monthlyRequest)return;
         monthlyReviewKey="";
-        if(reviewNpsEnabled&&balanceKey!==monthlyBalanceKey){
-          monthlyPulse=isReviewPublicationPending(error)||isTransientReadError(error)?null:{key:balanceKey,points:[]};
-          renderMonthlyMatrix(analysisMonth,withPublishedRatings(state.trends,selection()));
-        }
-        renderReviewRetry(gaps,error,()=>loadMonthlyReviews(analysisMonth),{key:"monthly:"+key,loading:reviewNpsEnabled?"Cargando brechas y ejemplos":"Cargando bloques y ejemplos",current:()=>state.view==="evolution"&&token===monthlyRequest});
+        renderReviewRetry(gaps,error,()=>loadMonthlyReviews(analysisMonth),{key:"monthly:"+key,loading:"Cargando bloques y ejemplos",current:()=>state.view==="evolution"&&token===monthlyRequest});
       }finally{
         if(token===monthlyRequest){
           monthlyReviewsLoading=false;
@@ -1851,15 +1769,10 @@
       {label:"Peso en la muestra",value:row=>row.weight,format:reviewGapPercent},
       {label:"Reseñas del bloque",value:row=>row.total,format:integer},
       {label:"Geografía inferida o validada",value:row=>row.assignedGeography,format:integer},
-      {label:"Reseñas detractoras",value:row=>row.detractors,format:integer},
-      {label:"% Promotoras",value:row=>100*row.promoters/row.total,format:reviewGapPercent},
-      {label:"% Detractoras",value:row=>100*row.detractors/row.total,format:reviewGapPercent},
-      {label:"NPS (pp)",value:row=>row.balance,format:value=>fmt(value,1)},
-      {label:"Brecha vs. base (pp)",value:row=>row.gap,format:value=>value===null?"—":signed(value)}
+      {label:"Reseñas detractoras",value:row=>row.detractors,format:integer}
     ];
-    const activeReviewGapColumns=()=>reviewNpsEnabled?reviewGapColumns:reviewGapColumns.slice(0,-4);
     function renderReviewGaps(target,data,scope){
-      const {baseline,deltas,recentTotal,window:dates}=data;
+      const {deltas,recentTotal,window:dates}=data;
       const recent=`${dateLabel(dates.recent)} – ${dateLabel(dates.end)}`;
       target.replaceChildren();
       const note=document.createElement("p");
@@ -1867,19 +1780,9 @@
         dates:recent,sentiment:reviewFilterLabel("segment",scope.segment),count:integer(recentTotal)
       });
       target.append(note);
-      if(reviewNpsEnabled&&baseline){
-        const reference=document.createElement("p");
-        reference.className="review-chart-note";
-        reference.textContent=translate("Base del mes anterior: {dates} · {total} reseñas · NPS {nps} pp.",{
-          dates:`${dateLabel(baseline.start)} – ${dateLabel(baseline.end)}`,total:integer(baseline.total),nps:fmt(baseline.balance,2)
-        });
-        target.append(reference);
-        appendReviewCohort(target,"Ver reseñas del mes anterior",{...scope,start:baseline.start,end:baseline.end,segment:""});
-      }
-      target.insertAdjacentHTML("beforeend",reviewNpsEnabled?C.reviewGaps(deltas,fmt,translate):C.reviewBlockCounts(deltas,integer,translate,$("review-gap-title").textContent));
+      target.insertAdjacentHTML("beforeend",C.reviewBlockCounts(deltas,integer,translate,$("review-gap-title").textContent));
       const table=document.createElement("div");
       table.className="admin-table-wrap review-gap-table";
-      const reviewGapColumns=activeReviewGapColumns();
       const headers=reviewGapColumns.map(column=>`<th scope="col">${U.esc(translate(column.label))}</th>`).join("");
       const metrics=reviewGapColumns.slice(1);
       table.innerHTML=`<table class="admin-table"><caption>${U.esc(translate("Detalle del periodo reciente · {dates}",{dates:recent}))}</caption><thead><tr>${headers}</tr></thead><tbody>${deltas.map(row=>`<tr><th scope="row"></th>${metrics.map(column=>`<td>${U.esc(column.format(column.value(row)))}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
@@ -1890,8 +1793,6 @@
       target.append(table);
     }
 
-    const reviewNpsSample=point=>translate("{total} reseñas ({assigned} con geografía inferida o validada)",
-      {total:integer(point.total),assigned:integer(point.assignedGeography)});
     const reviewRetryBudgets=new Map(), reviewFreshnessWatches=new Map();
     function cancelReviewFreshness(target){
       const entry=reviewFreshnessWatches.get(target);
@@ -1902,12 +1803,17 @@
     // export rows or charts until a new verified result is available.
     function watchReviewFreshness(target,method,scope,data,refresh,current){
       cancelReviewFreshness(target);
-      const timing=data.timing;
+      const getTiming=value=>{
+        const timing=value?.timing,mix=value?.reviewMix;
+        if(timing?.freshness==="stale")return timing;
+        return mix?.freshness==="stale"?{...mix,reviewContract:timing?.reviewContract}:timing;
+      };
+      const timing=getTiming(data);
       if(timing?.freshness!=="stale"||!current())return;
       const key=reviewResponseKey(method,scope), hit=reviewResponses.get(key);
       const elapsed=hit?.value===data?Math.max(0,Date.now()-hit.checkedAt):0;
       const expiresAt=Date.now()+Math.max(0,reviewStaleRemaining(timing)-elapsed);
-      const stamp=value=>JSON.stringify([value.timing?.asOf,value.timing?.publishedAt,value.timing?.reviewContract]);
+      const stamp=value=>{const t=getTiming(value);return JSON.stringify([t?.asOf,t?.publishedAt,t?.reviewContract,t?.freshness]);};
       const original=stamp(data), entry={timer:null,attempts:0};
       reviewFreshnessWatches.set(target,entry);
       const live=()=>reviewFreshnessWatches.get(target)===entry&&current()&&target.isConnected!==false;
@@ -1930,13 +1836,13 @@
         try{
           const hit=reviewResponses.get(key);
           if(hit?.expires>Date.now()){
-            if(hit.value.timing?.freshness!=="stale"||stamp(hit.value)!==original){await rerender();return}
+            if(getTiming(hit.value)?.freshness!=="stale"||stamp(hit.value)!==original){await rerender();return}
             if(Date.now()-hit.checkedAt<30000){schedule();return}
           }
           const value=await fetchReviewData(method,scope,false,true);
           if(!live())return;
           if(!value){cancelReviewFreshness(target);return}
-          if(value.timing?.freshness!=="stale"||stamp(value)!==original){await rerender();return}
+          if(getTiming(value)?.freshness!=="stale"||stamp(value)!==original){await rerender();return}
           entry.attempts++;schedule();
         }catch(error){
           if(!live())return;
@@ -1967,8 +1873,8 @@
       pruneReviewRetries(target);
       const stop=()=>{
         cancelReviewRetry(target);
-        const button=document.createElement("button");button.type="button";button.className="alert-button secondary";button.textContent=translate("Reintentar");button.onclick=retry;
-        target.replaceChildren(translate(message),button);
+        const button=document.createElement("button");button.type="button";button.className="alert-button secondary";button.textContent=translate("Reintentar");button.onclick=()=>{if(!context||context.current())return retry()};
+        target.replaceChildren(translate(context?.compact?context.loading:message),button);
       };
       if(!context||!(pending||transient)){stop();return}
       const previous=reviewRetryBudgets.get(target);
@@ -1977,7 +1883,8 @@
       const status=document.createElement("div");status.setAttribute("role","status");status.setAttribute("aria-live","polite");status.setAttribute("aria-busy","true");
       const attempts=same?previous.attempts:0, started=same?previous.started:Date.now();
       if(attempts>=3||Date.now()-started>=300000){stop();return}
-      status.innerHTML=U.loading(translate(context.loading||"Cargando datos"),Date.now()-started>=120000?translate("La actualización sigue en curso. No necesitas volver a solicitarla."):"");
+      if(context.compact)status.textContent=translate(context.loading);
+      else status.innerHTML=U.loading(translate(context.loading||"Cargando datos"),Date.now()-started>=120000?translate("La actualización sigue en curso. No necesitas volver a solicitarla."):"");
       target.replaceChildren(status);
       const entry={key:context.key,current:context.current,status,attempts,started,timer:null,running:false};
       reviewRetryBudgets.set(target,entry);
@@ -2009,44 +1916,6 @@
       const note=document.createElement("p");note.className="data-freshness review-data-freshness";
       note.textContent=translate("Actualización en curso")+" · "+translate("Datos hasta")+" "+dateLabel(timing.asOf)+" · "+dateTimeLabel(timing.publishedAt);
       target.prepend(note);
-    }
-    function renderReviewBalance(target,data,scope,compare){
-      target.innerHTML='<p class="review-chart-note">NPS en puntos sobre todas las reseñas válidas del mes. Una línea interrumpida indica un mes sin datos.</p>';
-      if(!data.monthly.length){target.append("Sin observaciones para este intervalo.");return null}
-      const plot=document.createElement("div");
-      plot.className="trend-chart";
-      const layout=document.createElement("div"), legend=document.createElement("aside");
-      layout.className="map-layout";
-      legend.className="geo-list";
-      layout.append(plot,legend);
-      const months=[];
-      const cursor=new Date(scope.start.slice(0,7)+"-01T00:00:00Z");
-      while(cursor.toISOString().slice(0,7)<=scope.end.slice(0,7)){
-        months.push(cursor.toISOString().slice(0,7));
-        cursor.setUTCMonth(cursor.getUTCMonth()+1);
-      }
-      const points=new Map();
-      for(const point of data.monthly){
-        points.set(JSON.stringify([point.entity,point.month]),point);
-      }
-      const entities=data.monthlyEntityOptions;
-      target.append(layout);
-
-      const series=entities.map(entity=>{
-        const samples=months.map(month=>points.get(JSON.stringify([entity,month])));
-        return {entity,values:samples.map(point=>point?.balance??null),samples};
-      });
-      const render=()=>{
-        hideChartTooltip();
-        plot.innerHTML=C.reviewBalance(months,series,{fmt,monthLabel,width:plot.clientWidth,shade:!compare});
-      };
-      render();
-      legend.innerHTML=series.map(({entity,samples})=>{
-        const index=samples.findLastIndex(point=>D.finite(point?.balance)),current=samples[index],previous=samples[index-1];
-        const change=current&&D.finite(previous?.balance)?current.balance-previous.balance:null;
-        return `<article class="series-card"><i class="series-dot" style="background:${C.reviewSeriesColor(entity)}"></i><div><strong>${U.esc(entity)}</strong><span>${fmt(current?.balance,1)} pp · ${current?monthLabel(current.month):translate("Sin datos")}</span></div><b class="${change>0?"delta-up":change<0?"delta-down":""}">${signed(change)}${change===null?"":" pp"}</b></article>`;
-      }).join("");
-      return render;
     }
     function appendReviewCohort(target,label,scope){
       const button=document.createElement("button");
@@ -2153,20 +2022,18 @@
     }
     function activeTrendRows(trends){return D.trendRows(trends,{...selection(),app:state.evolutionApp})}
     function resetMonthlyReviews(){
-      for(const name of ["NPS de reseñas","Comparativa NPS","Brechas","Deltas bloques funcionales","Ejemplos del mes"])exportSheets.evolution.delete(name);
+      for(const name of ["Voz nueva mes a mes","Deltas bloques funcionales","Ejemplos del mes"])exportSheets.evolution.delete(name);
       $("review-examples-panel").classList.add("hidden");
       $("review-gap-panel").classList.add("hidden");
-      monthlyReviewKey=monthlyBalanceKey="";
-      monthlyPulse=null;
+      monthlyReviewKey="";
+      monthlyMixRun=null;monthlyVoiceRendered=null;
+      const mixNote=$("monthly-mix-note");
+      cancelReviewRetry(mixNote);cancelReviewFreshness(mixNote);
+      mixNote.classList.add("hidden");
       monthlyReviewsLoading=false;
       $("review-gap-panel").setAttribute("aria-busy","false");
       monthlyRequest++;
       for(const id of ["review-deltas","review-examples"])$(id).replaceChildren();
-    }
-    function renderChartsLoading(){
-      exportSheets.evolution.clear();
-      resetMonthlyReviews();
-      for(const id of ["monthly-matrix","new-review-impact"])$(id).innerHTML=U.loading(translate("Cargando datos"));
     }
     function chartOptions(period="",idPrefix="markets"){return{period,idPrefix,format:fmt,monthLabel,context:evolutionContext()}}
     function evolutionApps(){
@@ -2212,7 +2079,18 @@
     let evolutionRender;
     function renderEvolution(){
       renderDashboardMarkets("evolution");
-      if(state.trendsLoading){evolutionRender=null;renderChartsLoading();return}
+      if(state.trendsLoading||state.trendsUnavailable){
+        evolutionRender=null;
+        const published=withPublishedRatings(state.trends,selection());
+        // Preserve the requested period even if partial history has no close.
+        const month=state.periodYear&&state.periodMonth?`${state.periodYear}-${state.periodMonth}`:
+          D.periodModel(activeTrendRows(published),state.periodYear,state.periodMonth).period||reviewDates().end.slice(0,7);
+        radarFilters.evolution.render();
+        if(!state.evolutionApp)resetMonthlyReviews();
+        renderMonthlyVoice(month,published);
+        if(state.evolutionApp){loadMonthlyMix(month);if(!state.trendsLoading)loadMonthlyReviews(month);}
+        return;
+      }
       const apps=evolutionApps();
       if(!apps.includes(state.evolutionApp))state.evolutionApp=preferredEvolutionApp(apps);
       const renderKey=JSON.stringify([state.country,state.evolutionApp,state.periodYear,state.periodMonth,monthlyFilters,mobileViewport.matches,appLanguage]);
@@ -2225,11 +2103,10 @@
       evolutionRender={trends:state.trends,key:JSON.stringify([state.country,state.evolutionApp,state.periodYear,state.periodMonth,monthlyFilters,mobileViewport.matches,appLanguage])};
       radarFilters.evolution.render();
       const month=period.period||reviewDates().end.slice(0,7);
-      if(state.evolutionApp)loadMonthlyReviews(month);
-      else resetMonthlyReviews();
-      $("monthly-pulse-title").textContent=state.evolutionApp?translate("Pulso mensual de {app}",{app:state.evolutionApp}):translate("Pulso mensual");
-      renderMonthlyMatrix(month,publishedTrends);
-      renderNewReviewImpact(month,publishedTrends);
+      if(!state.evolutionApp)resetMonthlyReviews();
+      $("monthly-pulse-title").textContent=translate("Voz nueva mes a mes");
+      renderMonthlyVoice(month,publishedTrends);
+      if(state.evolutionApp){loadMonthlyMix(month);loadMonthlyReviews(month);}
     }
     function renderSeriesSummary(series,period){$("annual-series").innerHTML=series.map((item,index)=>{const points=[...item.points].filter(point=>D.finite(point.value)&&point.month<=period).sort((a,b)=>a.month.localeCompare(b.month)),current=points.at(-1),previous=points.at(-2),change=current&&previous?current.value-previous.value:null,color=T.chart.palette[index%T.chart.palette.length];return`<article class="series-card"><i class="series-dot" style="background:${color}"></i><div><strong>${U.esc(item.label)}</strong><span>${fmt(current?.value,2)} · ${current?monthLabel(current.month):"sin dato"}</span></div><b class="${change>0?"delta-up":change<0?"delta-down":""}">${signed(change)}</b></article>`}).join("")}
 
@@ -2309,7 +2186,7 @@
     let businessRequest=0,businessDraft,businessFilters={query:""},businessCatalog;
     const businessCatalogDescriptions={
       functional:"Bloques y funcionalidades que se usan para clasificar las reseñas.",
-      operation:"Parámetros del cálculo de ratings, NPS de reseñas y del monitor de salud.",
+      operation:"Parámetros del cálculo de ratings y del monitor de salud.",
       geography:"Geografías definidas en el catálogo de aplicaciones.",
       relevance:"Grupos de evidencia en el título y texto originales. BEI incluye relevancia empresarial y transversal.",
       aliases:"Equivalencias locales del clasificador anterior.",
@@ -2330,8 +2207,8 @@
       download.disabled=!rows.length;
       download.onclick=()=>exportAdminRows("Catálogo",data.columns,rows);
       businessCatalog.visibleRows=rows;
-      target.innerHTML=(data.nps?'<p class="small">'+U.esc(translate("NPS de reseñas"))+' · '+
-        data.nps.map(([label,stars])=>U.esc(translate(label)+" "+stars)).join(" · ")+'</p>':'')+
+      target.innerHTML=(data.sentiment?'<p class="small">'+U.esc(translate("Segmentación de reseñas"))+' · '+
+        data.sentiment.map(([label,stars])=>U.esc(translate(label)+" "+stars)).join(" · ")+'</p>':'')+
         (section==="functional"?'<p><button class="button" type="button" data-sync>Sincronizar desde el catálogo maestro</button></p>':"")+
         (["aliases","relevance"].includes(data.edit)?'<p><button type="button" class="button primary" data-entry="-1">'+
           translate(data.edit==="relevance"?"Añadir regla":"Añadir equivalencia")+'</button></p>':'')+
@@ -2408,8 +2285,7 @@
         const key=relevance&&!businessDraft.expected?"phrase-"+id:id;
         const value=relevance?{group:$("admin-business-audience-group").value,
           phrase:$("admin-business-phrase").value,enabled:$("admin-business-enabled").checked}:$("admin-business-value").value;
-        const saved=await callServer("admin:business:save",{...businessDraft,key,value});
-        if(typeof saved?.reviewNpsEnabled==="boolean")applyReviewNpsMode(saved.reviewNpsEnabled);
+        await callServer("admin:business:save",{...businessDraft,key,value});
         $("admin-business-dialog").close();
         if(state.adminTab==="business")loadAdminBusiness();
       }catch(error){$("admin-business-error").textContent=error.message}
@@ -2679,7 +2555,10 @@
       const metadataJob=(id,platform)=>{
         const job=operations?.[id], audit=[1,2].includes(job?.auditVersion)?job.audit:null;
         const warnings=audit&&["missing","outdated","conflicts","duplicates","missingStorefront","invalidMetadata","rejected","paginationWarnings","failedListings"].some(key=>audit[key]>0);
-        const status=waiting(job);
+        const status=job?.runningUntil>Date.now()?"En curso":job?.pauseUntil>Date.now()?"En pausa por Google Play":
+          job?.retryAt>Date.now()?"Reintento pendiente":job?.queuedAt?"En cola":
+          job?.complete?(job.ready?"Refresco pendiente":"Completado"):
+          Number.isInteger(job?.done)?"Pendiente de continuación":job?.scheduled===false?"Programado":waiting(job);
         const extraFindings=audit?[
           [audit.conflicts,"discrepancias"],[audit.duplicates,"claves duplicadas"],
           ...(platform==="Android"?[[audit.missingStorefront,"sin registro del escaparate"]]:[]),
@@ -2697,7 +2576,8 @@
         return {id,priority:6,group:"Mantenimiento y backup",name:`Refresco de metadatos ${platform}`,...job,
           status:status==="Completado"?(audit?(audit.failedListings?"Recorrido parcial · revisar":warnings?"Completado con avisos":!audit.checked?"Completado · sin reseñas visibles":"Completado"):"Auditoría pendiente"):status,
           auditWarning:Boolean(warnings), auditDetail:findings,
-          detail:job?`${integer(job.pages||0)} páginas · ${integer(job.updated||0)} reseñas actualizadas`:""};
+          lastSuccessAt:job?.complete&&audit&&!audit.failedListings?job.updatedAt:undefined,
+          detail:Number.isInteger(job?.pages)||Number.isInteger(job?.done)?`${integer(job.pages||0)} páginas · ${integer(job.updated||0)} reseñas actualizadas`:""};
       };
       const delivery=(id,fallback)=>{
         const timing=system.deliveryTiming?.[id], audit=system.deliveries?.[id];
@@ -2767,9 +2647,11 @@
         job.enabled=saved.enabled??job.enabled??true;
         job.schedule=saved.time||job.schedule;
         job.timeZone=saved.timeZone||system.timeZone;
-        const retry=operations?.jobRetries?.[job.id];
-        if(retry){job.retryAt=retry.next;job.error=retry.error;if(["androidMetadata","iosMetadata"].includes(job.id)&&job.status!=="En curso")job.status="Reintento pendiente"}
-        if(operations?.queuedJobs?.includes(job.id)&&job.status!=="En curso")job.status="En cola";
+        const retry=operations?.jobRetries?.[job.id], metadata=["androidMetadata","iosMetadata"].includes(job.id);
+        if(retry){job.retryAt=Math.max(job.retryAt||0,retry.next||0);job.error=retry.error;
+          if(metadata&&job.retryAt>Date.now()&&!["En curso","En pausa por Google Play"].includes(job.status))job.status="Reintento pendiente"}
+        job.queued=operations?.queuedJobs?.includes(job.id)||Boolean(job.queuedAt);
+        if(job.queued&&job.status!=="En curso"&&(!metadata||!["Reintento pendiente","En pausa por Google Play"].includes(job.status)))job.status="En cola";
         const key=job.priority+"|"+job.group;
         if(!groups.has(key))groups.set(key,{name:job.group,priority:job.priority,jobs:[]});
         groups.get(key).jobs.push(job);
@@ -2782,15 +2664,17 @@
         const confirmed=Number.isInteger(job.total)&&Number.isInteger(job.done);
         const progress=confirmed&&job.total>0&&job.done>=0&&job.done<=job.total
           ? `<progress value="${["analyticsSource","androidMetadata","iosMetadata"].includes(job.id)||status==="En curso"?job.done:job.total}" max="${job.total}" aria-label="${U.esc(job.name)}"></progress><p class="small muted">${job.id==="alerts"?`${integer(job.done)} / ${integer(job.total)} destinatarios`:`${job.done}/${job.total}`}</p>`
-          : confirmed&&job.total===0&&job.complete?`<p class="small muted">Sin fichas configuradas</p>`:status==="En curso"||["analyticsSource","androidMetadata","iosMetadata"].includes(job.id)?`<progress aria-label="${U.esc(job.name)}"></progress>`:`<progress value="1" max="1" aria-label="${U.esc(job.name)}"></progress>`;
+          : confirmed&&job.total===0&&job.complete?`<p class="small muted">Sin fichas configuradas</p>`:
+          status!=="En curso"&&["androidMetadata","iosMetadata"].includes(job.id)?`<p class="small muted">Sin recorrido iniciado</p>`:
+          status==="En curso"||job.id==="analyticsSource"?`<progress aria-label="${U.esc(job.name)}"></progress>`:`<progress value="1" max="1" aria-label="${U.esc(job.name)}"></progress>`;
         return `<article class="process-card"><div class="schedule-heading"><h4>${U.esc(job.name)}</h4>
           <span class="process-state" data-status="${tone}">${job.enabled?U.esc(status):"Inactivo"}</span></div>
           <p class="small muted">${[job.schedule,job.timeZone].filter(Boolean).map(U.esc).join(" · ")}</p>${progress}
-          ${statusLine("Última ejecución",job.updatedAt)}${statusLine("Próximo turno estimado",job.nextTurnAt)}${statusLine("Último envío",job.deliveredAt)}
+          ${statusLine("Última ejecución",job.updatedAt)}${statusLine("Solicitud registrada",job.queuedAt)}${statusLine("Último intento del supervisor",job.lastDispatchAt!==job.updatedAt?job.lastDispatchAt:"")}${statusLine("Próximo turno estimado",job.nextTurnAt)}${statusLine("Último envío",job.deliveredAt)}
           ${job.waitingFor?`<p class="small muted">Trabajo activo · ${U.esc(job.waitingFor)}</p>`:""}${statusLine("Último avance",job.lastProgressAt)}${statusLine("Último éxito",job.lastSuccessAt)}
           ${statusLine("Reintento",job.retryAt?new Date(job.retryAt).toISOString():"")}
           ${job.detail?`<p class="small muted">${U.esc(job.detail)}</p>`:""}${job.auditDetail?`<div class="metadata-audit"><strong>Conciliación de reseñas públicas</strong>${job.auditDetail.split(" | ").map(line=>`<p class="small muted">${U.esc(line)}</p>`).join("")}<p class="small muted">Compara las reseñas visibles en la ventana, no las valoraciones ni el histórico completo. Las no persistidas pueden ser posteriores a la última captura. Los hallazgos no se reparan automáticamente.</p></div>`:""}${job.error?`<p>${U.esc(job.error)}</p>`:""}
-          ${job.id==="ratings"?`<button id="admin-recovery" class="button" type="button" data-run-job="ratings" ${["En curso","En cola"].includes(status)?"disabled":""}>Solicitar recuperación de ratings</button>`:operations?.owner&&actions[job.id]?`<button class="button" type="button" data-run-job="${job.id}" ${!job.enabled||["En curso","En cola"].includes(status)?"disabled":""}>${actions[job.id]}</button>`:""}</article>`;
+          ${job.id==="ratings"?`<button id="admin-recovery" class="button" type="button" data-run-job="ratings" ${["En curso","En cola"].includes(status)?"disabled":""}>Solicitar recuperación de ratings</button>`:operations?.owner&&actions[job.id]?`<button class="button" type="button" data-run-job="${job.id}" ${!job.enabled||job.queued||["En curso","En cola"].includes(status)?"disabled":""}>${actions[job.id]}</button>`:""}</article>`;
       };
       const root=$("admin-jobs");
       root.innerHTML=[...groups.values()].sort((a,b)=>a.priority-b.priority).map(group=>`<section class="process-group">
@@ -2994,26 +2878,14 @@
     function renderAdminAlerts(rows){if(!rows.length){$("admin-alerts").innerHTML=U.empty("Sin eventos recientes","ALERT_LOG todavía no contiene señales.");return}$("admin-alerts").innerHTML=`<table class="admin-table"><thead><tr><th>Fecha</th><th>Señal</th><th>Ámbito</th><th>Destinatario</th><th>Detalle</th></tr></thead><tbody>${rows.map(row=>`<tr><td>${U.esc(dateTimeLabel(row.timestamp))}</td><td>${statusBadge(row.severity)}<small>${U.esc(row.type)}</small></td><td>${U.esc(`${row.countryCode} · ${row.platform}`)}</td><td>${U.esc(row.userEmail)}</td><td>${U.esc(row.detail)}</td></tr>`).join("")}</tbody></table>`}
 
     function bindAnnualChartTooltips(){
-      const rating=$("annual-chart"),nps=$("annual-nps-chart");
+      const rating=$("annual-chart");
       const show=(point,event)=>{
         if(point)showChartTooltip(point,event);else hideChartTooltip();
       };
       const pointAt=event=>event.target.closest?.(".chart-point");
-      function inspectNps(event){
-        const svg=nps.querySelector("svg"),matrix=svg?.getScreenCTM();
-        if(!matrix){hideChartTooltip();return}
-        const series=Array.from(svg.querySelectorAll(".chart-line"),line=>
-          Array.from(line.parentElement.querySelectorAll(".chart-point"),node=>{
-            const point=new DOMPoint(Number(node.getAttribute("cx")),Number(node.getAttribute("cy"))).matrixTransform(matrix);
-            return {node,index:Number(node.dataset.point),x:point.x,y:point.y};
-          }));
-        show(C.closestReviewPoint(series,event.clientX,event.clientY)?.node,event);
-      }
       rating.addEventListener("pointermove",event=>{if(event.pointerType!=="touch")show(pointAt(event),event)});
       rating.addEventListener("pointerup",event=>{if(event.pointerType==="touch")show(pointAt(event),event)});
-      nps.addEventListener("pointermove",event=>{if(event.pointerType!=="touch")inspectNps(event)});
-      nps.addEventListener("pointerup",event=>{if(event.pointerType==="touch")inspectNps(event)});
-      for(const chart of [rating,nps]){
+      for(const chart of [rating]){
         for(const name of ["pointerleave","pointercancel","touchcancel","focusout"])chart.addEventListener(name,hideChartTooltip);
         chart.addEventListener("focusin",event=>{
           const point=pointAt(event);
@@ -3026,10 +2898,10 @@
       document.addEventListener("visibilitychange",hideChartTooltip);
       document.addEventListener("keydown",event=>{if(event.key==="Escape")hideChartTooltip()});
       document.addEventListener("pointerdown",event=>{
-        if(!rating.contains(event.target)&&!nps.contains(event.target))hideChartTooltip();
+        if(!rating.contains(event.target))hideChartTooltip();
       });
       const observer=new MutationObserver(hideChartTooltip);
-      for(const chart of [rating,nps])observer.observe(chart,{childList:true,subtree:true});
+      for(const chart of [rating])observer.observe(chart,{childList:true,subtree:true});
     }
     function showChartTooltip(point,event){const tooltip=$("chart-tooltip");tooltip.innerHTML=`<strong>${U.esc(point.dataset.label)}</strong>${U.esc(point.dataset.month)} · ${U.esc(point.dataset.value)}${!point.dataset.point&&state.country==="ALL"?" · BBVA Empresas":""}`;tooltip.classList.remove("hidden");positionTooltip(event.clientX,event.clientY)}
     function positionTooltip(x,y){const tooltip=$("chart-tooltip"),left=Math.min(window.innerWidth-tooltip.offsetWidth-12,x+13),top=Math.max(10,y-tooltip.offsetHeight-14);tooltip.style.left=`${left}px`;tooltip.style.top=`${top}px`}
@@ -3059,7 +2931,7 @@
       try{
         const country=view==="reviews"?reviewScope().country:view==="analytics"?annualScope().country:state.country;
         if(!country||country==="ALL")throw new Error("Selecciona una geografía para descargar Excel.");
-        if((view==="analytics"&&(analyticsLoading||heatmapLoading))||(view==="evolution"&&(state.trendsLoading||monthlyReviewsLoading))){
+        if(view==="analytics"&&(analyticsLoading||heatmapLoading)){
           throw new Error("Espera a que termine de cargar la selección.");
         }
         let sheets;

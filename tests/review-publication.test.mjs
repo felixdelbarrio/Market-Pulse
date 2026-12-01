@@ -29,13 +29,9 @@ test('snapshot freshness follows publication and compatible revisions with a bou
   assert.equal(check(['11', 'rules', 'catalog'], { publishedAt: undefined }), null);
   assert.equal(check(['11', 'rules', 'catalog'], {}, { MARKETS_REVIEW_STALE_MAX_SECONDS: '1799' }), null);
   assert.equal(check(['11', 'rules', 'catalog'], { end: '2026-11-20' }), null);
-  assert.equal(api.marketsReviewSnapshotState_(snapshot, 'nps', {}, {}, snapshot.npsVersions, {}, now).freshness, 'fresh');
-  const edited = { ...snapshot, audienceRevision: 'new-rules' };
-  const filteredVersions = [...snapshot.npsVersions, ['RELEVANCE_RULES', 'new-rules']];
-  assert.equal(api.marketsReviewSnapshotState_(snapshot, 'nps', { audience: 'BEI' }, {}, filteredVersions, {}, now), null);
-  assert.equal(api.marketsReviewSnapshotState_(edited, 'nps', { audience: 'BEI' }, {}, filteredVersions, {}, now).freshness, 'fresh');
-  assert.equal(api.marketsReviewSnapshotState_(edited, 'nps', {}, {}, snapshot.npsVersions, {}, now).freshness, 'fresh');
-
+  const filteredVersions = [...snapshot.versions, ['RELEVANCE_RULES', 'new-rules']];
+  assert.equal(check(filteredVersions), null);
+  assert.equal(check(filteredVersions, { versions: filteredVersions }).freshness, 'fresh');
 });
 
 function publication({ failShard = false, changed = false, competing = false, corrupt = false } = {}) {
@@ -236,42 +232,6 @@ test('featured newsletter reviews share exact scopes, deduplicate keys and escap
   assert.equal(api.renderMarketsNewsletterFeatured_({ featuredReviews: selected }, 'CO'), '');
 });
 
-test('NPS ranking usa el mismo balance mensual con las muestras de iOS y Android por país y aplicación', () => {
-  const api = runtime();
-  const entity = 'Example';
-  const row = (platform, rating) => ({ platform, rating, entities: [entity], date: '2026-11-01' });
-  const android = [row('Android', 1), row('Android', 1), row('Android', 4)];
-  const ios = [row('iOS', 5)];
-  const monthly = api.summarizeMarketsReviewNps_([...android, ...ios])[0];
-  const platformPoints = [android, ios, [row('Huawei', 5)]].flatMap(rows =>
-    api.summarizeMarketsReviewNps_(rows).map(point => ({ ...point, platform: rows[0].platform, country: 'ES' })));
-  const ranked = api.consolidateMarketsReviewRanking_([...platformPoints,
-    { ...platformPoints[1], country: 'MX' }, { ...platformPoints[1], entity: 'Other' }]);
-  assert.equal(ranked.length, 3);
-  assert.equal(ranked[0].total, monthly.total);
-  assert.equal(ranked[0].balance, monthly.balance);
-  assert.equal(ranked[0].balance, -25);
-  assert.equal(ranked[1].balance, 100);
-  assert.equal(ranked[2].balance, 100);
-});
-
-test('NPS ranking keeps zero and negative scores, deterministic ties and absent samples', () => {
-  const window = {};
-  const html = fs.readFileSync(new URL('../src/Domain.html', import.meta.url), 'utf8');
-  const source = html.match(/^<script>([\s\S]*)<\/script>\s*$/i)[1];
-  vm.runInNewContext(source, { window });
-  const rows = [
-    { appName: 'Missing', rating: 0, total: 0 }, { appName: 'Negative', rating: -60, total: 5 },
-    { appName: 'Zero', rating: 0, total: 8 }, { appName: 'Positive B', rating: 40, total: 5 },
-    { appName: 'Positive A', rating: 40, total: 10 }
-  ];
-  const ranked = window.MarketsDomain.rankReviewNpsRows(rows);
-  assert.deepEqual(Array.from(ranked, row => row.appName), ['Positive A', 'Positive B', 'Zero', 'Negative', 'Missing']);
-  assert.deepEqual(Array.from(ranked, row => row.computedRank), [1, 1, 3, 4, null]);
-  assert.equal(ranked.at(-1).rating, null);
-  assert.equal(window.MarketsDomain.rankReviewNpsRows(rows.filter(row => row.total === 8))[0].computedRank, 1);
-});
-
 function migrationFixture() {
   const properties = new Map([['MARKETS_REVIEW_SOURCE_GENERATION', 'source-1']]);
   const props = { getProperty: key => properties.get(key) ?? null, setProperty: (key, value) => properties.set(key, value),
@@ -438,10 +398,10 @@ test('requested scopes are deduplicated, bounded and never persist free text', (
   api.marketsReviewDigest_ = JSON.stringify;
   const filters = { country: 'ES', platform: 'ALL', year: '2026', audience: 'BEI' };
   const window = { start: '2026-01-01', end: '2026-11-21', recent: '2026-01-01' };
-  api.queueMarketsReviewSnapshotRefresh_(filters, window, 'nps');
-  api.queueMarketsReviewSnapshotRefresh_({ ...filters }, window, 'nps');
+  api.queueMarketsReviewSnapshotRefresh_(filters, window, 'analytics');
+  api.queueMarketsReviewSnapshotRefresh_({ ...filters }, window, 'analytics');
   assert.equal(JSON.parse(values.get('MARKETS_REVIEW_REQUESTED_SCOPES')).length, 1);
-  for (let year = 2025; year > 2013; year--) api.queueMarketsReviewSnapshotRefresh_({ ...filters, year: String(year) }, window, 'nps');
+  for (let year = 2025; year > 2013; year--) api.queueMarketsReviewSnapshotRefresh_({ ...filters, year: String(year) }, window, 'analytics');
   assert.equal(JSON.parse(values.get('MARKETS_REVIEW_REQUESTED_SCOPES')).length, 8);
   api.queueMarketsReviewSnapshotRefresh_({ ...filters, search: 'private text' }, window);
   assert.ok(!values.get('MARKETS_REVIEW_REQUESTED_SCOPES').includes('private text'));
@@ -453,17 +413,15 @@ test('a published library engine decouples local label translations from analyti
   const properties = { MARKETS_REVIEWS_GENERATION: 'derived', MARKETS_REVIEW_SOURCE_GENERATION: 'source',
     MARKETS_FUNCTIONAL_REVISION: 'catalog', MARKETS_FUNCTIONAL_TRANSLATIONS_REVISION: 'labels-1' };
   const legacy = api.marketsReviewVersions_(properties, 'apps');
-  const nps = api.marketsReviewNpsVersions_(properties, 'apps');
   properties.MARKETS_FUNCTIONAL_TRANSLATIONS_REVISION = 'labels-2';
   assert.notEqual(JSON.stringify(api.marketsReviewVersions_(properties, 'apps')), JSON.stringify(legacy));
   properties.MARKETS_REVIEW_SNAPSHOT_POINTER = JSON.stringify({ engine: { engine: 'EDCCatalogClassifier', pins: { expectedRulesRevision: 'pinned' } } });
   const active = api.marketsReviewVersions_(properties, 'apps');
   properties.MARKETS_FUNCTIONAL_TRANSLATIONS_REVISION = 'labels-3';
   assert.equal(JSON.stringify(api.marketsReviewVersions_(properties, 'apps')), JSON.stringify(active));
-  assert.equal(JSON.stringify(api.marketsReviewNpsVersions_(properties, 'apps')), JSON.stringify(nps));
 });
 
-test('a failed metadata write invalidates the in-flight build without invalidating source NPS', () => {
+test('a failed metadata write invalidates the in-flight build without invalidating the source generation', () => {
   const api = runtime({ safeJsonParse_: JSON.parse, trimString_: value => String(value ?? '').trim() });
   vm.runInContext(fs.readFileSync(new URL('../src/53_PlayReviews.gs', import.meta.url), 'utf8'), api);
   const row = [JSON.stringify(['Android', 'package', 'review']), '', 'ES', 'Android', 'package', 'review',
@@ -506,4 +464,140 @@ test('library metadata uses the numbered version pinned in the manifest', () => 
   const library = manifest.dependencies.libraries.find(entry => entry.userSymbol === 'EDCCatalogClassifier');
   assert.equal(vm.runInContext('MARKETS_REVIEW_LIBRARY_VERSION', runtime()), library.version);
   assert.equal(library.developmentMode, false);
+});
+
+function featuredNewsletterFixture() {
+  const api = runtime({
+    trimString_: value => String(value ?? '').trim(), safeJsonParse_: JSON.parse,
+    escapeMarketsAlertHtml_: value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
+    marketsAlertScopeMatches_: (preferences, row) => preferences.countries.includes(row.countryCode) && preferences.platforms.includes(row.platform),
+    MARKETS_CONFIG: { timeZone: 'Europe/Madrid' }, MARKETS_WEB: { countryCodes: ['MX', 'TR'] }
+  });
+  vm.runInContext(fs.readFileSync(new URL('../src/56_Newsletter.gs', import.meta.url), 'utf8'), api);
+  const catalog = ['MX', 'TR'].map(countryCode => ({ appKey: 'ANDROID|' + countryCode + '|BBVA',
+    platform: 'Android', countryCode, packageName: 'example.' + countryCode.toLowerCase(), isBbva: true, appName: 'BBVA' }));
+  const row = (key, country, votes, date = '2026-11-19') => {
+    const app = catalog.find(app => app.countryCode === country);
+    return [key, app.appKey, country, 'Android', app.packageName, key, date, 3, '1.0', 'Title ' + key,
+      'Original ' + key, 'Español ' + key, 'English ' + key, 'Türkçe ' + key, '2026-11-30',
+      JSON.stringify({ helpful: votes, reply: 'Reply ' + key, replyAuthor: 'BBVA', replyTranslations: { es: 'Respuesta ' + key } })];
+  };
+  const rows = Array.from({ length: 401 }, (_, i) => row('filler-' + i, 'MX', 0));
+  const cases = [[0, 'mx4', 'MX', 4], [80, 'tr35', 'TR', 35], [160, 'mx9', 'MX', 9],
+    [240, 'tr11', 'TR', 11], [320, 'mx8', 'MX', 8], [400, 'mx1', 'MX', 1]];
+  for (const [i, key, country, votes] of cases) rows[i] = row(key, country, votes);
+  rows[200] = row('old', 'MX', 100, '2026-10-19');
+  const reads = [], cache = new Map(), props = { MARKETS_REVIEWS_GENERATION: 'g1' };
+  const sheet = { getLastRow: () => rows.length + 1, getRange: (start, column, count, width) => ({
+    getValues: () => { reads.push({ start, column, count, width });
+      return rows.slice(start - 2, start - 2 + count).map(row => row.slice(column - 1, column - 1 + width)); }
+  }) };
+  const ss = { getId: () => 'featured-fixture', getSheetByName: name => name === 'MARKET_REVIEWS' ? sheet : null };
+  Object.assign(api, {
+    marketsReviewSheet_: () => sheet, marketsReviewWidth_: () => 16, marketsReviewDigest_: JSON.stringify,
+    PropertiesService: { getScriptProperties: () => ({ getProperties: () => ({ ...props }) }) },
+    readMarketsWebCache_: (key, build) => { if (!cache.has(key)) cache.set(key, build()); return cache.get(key); }
+  });
+  return { api, catalog, ss, rows, reads, cache, props };
+}
+
+test('featured live query hydrates sparse metadata rows after selection and bounds full-width reads', () => {
+  const { api, catalog, ss, reads } = featuredNewsletterFixture();
+  const result = api.loadMarketsNewsletterFeatured_(ss, catalog, '2026-11');
+  assert.deepEqual(Array.from(result, row => row.key), ['tr35', 'tr11', 'mx9', 'mx8', 'mx4']);
+  for (const row of result) {
+    assert.equal(row.original, 'Original ' + row.key);
+    assert.equal(row.translations.es, 'Español ' + row.key);
+    assert.equal(row.translations.tr, 'Türkçe ' + row.key);
+    assert.equal(row.title, 'Title ' + row.key);
+    assert.equal(row.reply, 'Respuesta ' + row.key);
+    assert.equal(row.capturedAt, '2026-11-30');
+  }
+  assert.deepEqual(reads.slice(0, 2).map(({ column, count, width }) => [column, count, width]), [[1, 401, 8], [16, 401, 1]]);
+  const wide = reads.filter(read => read.width === 16);
+  assert.equal(wide.reduce((total, read) => total + read.count, 0), 5, 'only hydrate the five selected rows, not their intervening gaps');
+  const preferences = { countries: ['MX', 'TR'], platforms: ['Android'] };
+  const model = { language: 'es', featuredReviews: api.selectMarketsNewsletterFeatured_(result, preferences) };
+  for (const [country, key] of [['MX', 'mx9'], ['TR', 'tr35']]) {
+    const html = api.renderMarketsNewsletterFeatured_(model, country);
+    assert.ok(html.includes('Español ' + key));
+    assert.ok(html.includes('Respuesta ' + key));
+    assert.ok(html.indexOf('Español ' + key) < html.indexOf('Respuesta ' + key));
+  }
+  const plain = api.marketsNewsletterFeaturedPlain_(model);
+  assert.ok(plain.includes('Español mx9') && plain.includes('Respuesta mx9'));
+  const full = api.queryMarketsReviews_(ss, { country: 'ALL', platform: 'ALL', app: 'BBVA Empresas',
+    deferBlocks: true, sort: 'HELPFUL', helpfulLimit: 3, fullRead: true }, { start: '2026-11-01', end: '2026-11-30' }, true, catalog);
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), JSON.parse(JSON.stringify(full)));
+});
+
+test('featured cache ignores the old key, rejects incomplete snapshots and reuses complete snapshots', () => {
+  const { api, catalog, ss, reads, cache, props } = featuredNewsletterFixture();
+  const period = '2026-11', versions = api.marketsReviewVersions_(props, api.marketsReviewCatalogVersion_(catalog));
+  const oldKey = api.marketsReviewCacheKey_(ss, 'newsletter-featured', { period }, {}, versions);
+  cache.set(oldKey, [{ key: 'old-cache', reply: 'Missing original' }]);
+  props.MARKETS_REVIEW_SNAPSHOT_POINTER = JSON.stringify({ schema: 15, versions });
+  let snapshotRows = [{ key: 'broken-snapshot', reply: 'Missing original' }];
+  api.readMarketsReviewSnapshotShard_ = () => ({ ['featured:ALL:' + period]: snapshotRows });
+  const loaded = api.loadMarketsNewsletterFeatured_(ss, catalog, period);
+  assert.ok(loaded.every(row => row.original));
+  assert.ok(reads.length > 0);
+  reads.length = 0;
+  assert.equal(api.loadMarketsNewsletterFeatured_(ss, catalog, period), loaded);
+  assert.equal(reads.length, 0, 'cache hit requires no Sheet read');
+  cache.clear(); snapshotRows = loaded;
+  assert.equal(api.loadMarketsNewsletterFeatured_(ss, catalog, period), loaded);
+  assert.equal(reads.length, 0, 'a valid snapshot requires no Sheet read');
+});
+
+test('featured rendering preserves original text, title-only reviews and explicit missing text in every language', () => {
+  const { api } = featuredNewsletterFixture();
+  const common = { app: 'BBVA', platform: 'Android', rating: 4, date: '2026-11-19', helpful: 4, reply: 'Bank reply' };
+  const rows = [{ ...common, original: 'Original <customer>', translations: { es: '  ', en: 'English review', tr: 'Türkçe yorum' } },
+    { ...common, title: 'Title only', original: '' }, { ...common, original: '  ' }];
+  for (const [language, body, missing] of [['es', 'Original <customer>', 'Texto de la reseña no disponible.'],
+    ['en', 'English review', 'Review text unavailable.'], ['tr', 'Türkçe yorum', 'Yorum metni mevcut değil.']]) {
+    const model = { language, featuredReviews: { MX: rows } };
+    const html = api.renderMarketsNewsletterFeatured_(model, 'MX'), plain = api.marketsNewsletterFeaturedPlain_(model);
+    assert.ok(html.includes(api.escapeMarketsAlertHtml_(body)) && plain.includes(body));
+    assert.ok(html.includes('Title only') && plain.includes('Title only'));
+    assert.equal(html.split(missing).length - 1, 1);
+    assert.equal(plain.split(missing).length - 1, 1);
+    assert.ok(html.includes('Bank reply') && plain.includes('Bank reply'));
+    assert.ok(!html.includes('<customer>'));
+  }
+});
+
+test('newsletter stars match Web App segments and design tokens, including the final email color treatment', () => {
+  const { api } = featuredNewsletterFixture();
+  vm.runInContext(fs.readFileSync(new URL('../src/50_Alerts.gs', import.meta.url), 'utf8'), api);
+  const css = fs.readFileSync(new URL('../src/DesignSystem.html', import.meta.url), 'utf8');
+  const segments = vm.runInContext('MARKETS_DEFAULT_REVIEW_SEGMENTS', api);
+  const tokens = { DETRACTOR: 'alert', NEUTRAL: 'warning', PROMOTER: 'positive' };
+  const row = { app: 'BBVA', platform: 'Android', date: '2026-11-19', helpful: 4, original: 'Review', reply: 'Reply' };
+  for (const language of ['es', 'en', 'tr']) for (const rating of [1, 2, 3, 4, 5]) {
+    const segment = segments.find(group => group.stars.includes(rating));
+    const color = css.match(new RegExp('--color-primary-text-' + tokens[segment.id] + ':(#[0-9a-f]{6});', 'i'))[1];
+    const stars = '★'.repeat(rating) + '☆'.repeat(5 - rating);
+    const model = { language, featuredReviews: { MX: [{ ...row, rating }] } };
+    const html = api.protectMarketsEmailColors_(api.renderMarketsNewsletterFeatured_(model, 'MX'));
+    const plain = api.marketsNewsletterFeaturedPlain_(model);
+    const label = { es: `${rating} de 5 estrellas`, en: `${rating} out of 5 stars`, tr: `5 üzerinden ${rating} yıldız` }[language];
+    const marker = html.match(/<span role="img"[^>]*>[^<]*<\/span>/)[0];
+    assert.ok(marker.includes('aria-label="' + label + '"'));
+    assert.ok(marker.toLowerCase().includes('color:' + color.toLowerCase() + ';'));
+    assert.ok(marker.endsWith('>' + stars + '</span>'));
+    assert.ok(html.includes('2026-11-19') && html.includes('4 votos útiles'));
+    assert.ok(html.includes('Review') && html.includes('Reply'));
+    assert.ok(plain.includes(stars));
+    assert.doesNotMatch(html, new RegExp('>' + rating + '/5'));
+    assert.doesNotMatch(plain, new RegExp('\\b' + rating + '/5'));
+  }
+  for (const rating of [undefined, null, '', '4', 0, 6, 2.5, NaN, Infinity]) {
+    const model = { language: 'es', featuredReviews: { MX: [{ ...row, rating }] } };
+    const html = api.renderMarketsNewsletterFeatured_(model, 'MX');
+    assert.match(html, /aria-label="Sin valoración"[^>]*>—<\/span>/);
+    assert.doesNotMatch(html, /[★☆]/);
+    assert.ok(api.marketsNewsletterFeaturedPlain_(model).includes(' · — · '));
+  }
 });

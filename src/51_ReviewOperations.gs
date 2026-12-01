@@ -54,6 +54,10 @@ function requestMarketsReviewPipeline() {
 
 const MARKETS_REVIEW_WORKER = 'runMarketsReviewWorker_';
 const MARKETS_REVIEW_INTERVAL = 'MARKETS_REVIEW_SUPERVISOR_INTERVAL';
+const MARKETS_REVIEW_WORKER_LEASE = 'MARKETS_REVIEW_WORKER_LEASE';
+const MARKETS_REVIEW_WORKER_LEASE_MS = 7 * 60000;
+// A second heavyweight stage cannot safely start after spending this budget.
+const MARKETS_REVIEW_WORKER_FALLBACK_MS = 45000;
 
 function configureMarketsReviewSupervisor(minutes = 5) {
   requireMarketsReviewOwner_();
@@ -80,6 +84,9 @@ function superviseMarketsReviews_() {
   try {
     const now = Date.now();
     properties.setProperty('MARKETS_REVIEW_SUPERVISOR_LAST', new Date(now).toISOString());
+    // Trigger existence is not proof that its execution is still alive.
+    const running = safeJsonParse_(properties.getProperty(MARKETS_REVIEW_WORKER_LEASE) || 'null');
+    if (running?.until > now) return;
     const workers = ScriptApp.getProjectTriggers().filter(trigger => trigger.getHandlerFunction() === MARKETS_REVIEW_WORKER);
     if (workers.length && Number(properties.getProperty('MARKETS_REVIEW_WORKER_AT')) > now - 420000) return;
     const pipeline = readMarketsReviewPipeline_(properties);
@@ -94,8 +101,32 @@ function superviseMarketsReviews_() {
 
 function runMarketsReviewWorker_(event) {
   const worker = event?.triggerUid && ScriptApp.getProjectTriggers().find(trigger => trigger.getUniqueId() === event.triggerUid);
-  try { if (!advanceMarketsScheduledOperations_()) advanceMarketsReviewPipeline_(); }
-  finally { if (worker) ScriptApp.deleteTrigger(worker); }
+  const properties = PropertiesService.getScriptProperties(), lock = LockService.getScriptLock();
+  let lease;
+  try {
+    if (!lock.tryLock(1000)) return;
+    try {
+      const previous = safeJsonParse_(properties.getProperty(MARKETS_REVIEW_WORKER_LEASE) || 'null');
+      if (previous?.until > Date.now()) return;
+      lease = { id: Utilities.getUuid(), until: Date.now() + MARKETS_REVIEW_WORKER_LEASE_MS };
+      properties.setProperty(MARKETS_REVIEW_WORKER_LEASE, JSON.stringify(lease));
+    } finally { lock.releaseLock(); }
+    if (!advanceMarketsScheduledOperations_()) advanceMarketsReviewPipeline_();
+  } finally {
+    // Never clear a newer worker's lease; a killed execution is recoverable
+    // after the six-minute Apps Script limit plus one minute of grace.
+    try {
+      if (worker) ScriptApp.deleteTrigger(worker);
+    } finally {
+      if (lease && lock.tryLock(1000)) {
+        try {
+          if (safeJsonParse_(properties.getProperty(MARKETS_REVIEW_WORKER_LEASE) || 'null')?.id === lease.id) {
+            properties.deleteProperty(MARKETS_REVIEW_WORKER_LEASE);
+          }
+        } finally { lock.releaseLock(); }
+      }
+    }
+  }
 }
 
 const MARKETS_UNIFIED_OPERATIONS = 'MARKETS_UNIFIED_OPERATIONS';
@@ -178,6 +209,7 @@ function advanceMarketsScheduledOperations_(now = new Date(), healthOnly = false
 }
 
 function advanceMarketsReviewPipeline_() {
+  const workerStarted = Date.now();
   const properties = PropertiesService.getScriptProperties();
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) return;
@@ -194,73 +226,88 @@ function advanceMarketsReviewPipeline_() {
       pipeline = newMarketsReviewPipeline_(day);
       properties.setProperty(MARKETS_REVIEW_PIPELINE_KEY, JSON.stringify(pipeline));
     }
-    if (!pipeline || pipeline.leaseUntil > now.getTime()) return;
-    const pending = pipeline.jobs.slice(pipeline.stage);
-    const capturesPending = pending.some(stage =>
-      ['ios', 'android'].includes(stage.id) && settings[stage.id]?.enabled !== false && stage.status !== 'Revisar');
-    if (!pipeline.leaseUntil && pending.length) {
-      const ready = pending.filter(stage => stage.status !== 'Revisar' && marketsReviewJobReady_(settings, stage.id, now) &&
-        !(stage.workerRetryAt > now.getTime()) && (!capturesPending || ['ios', 'android'].includes(stage.id)))
-        .sort((a, b) => (settings[a.id]?.priority || a.priority) - (settings[b.id]?.priority || b.priority));
-      if (ready.length) {
-        const next = pipeline.jobs.indexOf(ready[0]);
-        if (next !== pipeline.stage) {
-          [pipeline.jobs[pipeline.stage], pipeline.jobs[next]] = [pipeline.jobs[next], pipeline.jobs[pipeline.stage]];
+    if (pipeline?.leaseUntil > now.getTime()) return;
+    const metadata = marketsReviewMetadataTasks_(properties, settings, now);
+    if (!pipeline) {
+      // An unfinished/manual metadata audit must not wait for the next daily
+      // capture pipeline to be created at 08:00.
+      catalogIdle = true;
+      auxiliary = metadata;
+    } else {
+      const pending = pipeline.jobs.slice(pipeline.stage);
+      const capturesPending = pending.some(stage =>
+        ['ios', 'android'].includes(stage.id) && settings[stage.id]?.enabled !== false && stage.status !== 'Revisar');
+      if (!pipeline.leaseUntil && pending.length) {
+        const ready = pending.filter(stage => stage.status !== 'Revisar' && marketsReviewJobReady_(settings, stage.id, now) &&
+          !(stage.workerRetryAt > now.getTime()) && (!capturesPending || ['ios', 'android'].includes(stage.id)))
+          .sort((a, b) => (settings[a.id]?.priority || a.priority) - (settings[b.id]?.priority || b.priority));
+        if (ready.length) {
+          const next = pipeline.jobs.indexOf(ready[0]);
+          if (next !== pipeline.stage) {
+            [pipeline.jobs[pipeline.stage], pipeline.jobs[next]] = [pipeline.jobs[next], pipeline.jobs[pipeline.stage]];
+            properties.setProperty(MARKETS_REVIEW_PIPELINE_KEY, JSON.stringify(pipeline));
+          }
+          job = ready[0];
+        } else if (pending.every(stage => stage.status === 'Revisar' || settings[stage.id]?.enabled === false)) {
+          for (const stage of pending) if (settings[stage.id]?.enabled === false) stage.status = 'Pausado';
+          pipeline.stage = pipeline.jobs.length;
           properties.setProperty(MARKETS_REVIEW_PIPELINE_KEY, JSON.stringify(pipeline));
         }
-        job = ready[0];
-      } else if (pending.every(stage => stage.status === 'Revisar' || settings[stage.id]?.enabled === false)) {
-        for (const stage of pending) if (settings[stage.id]?.enabled === false) stage.status = 'Pausado';
-        pipeline.stage = pipeline.jobs.length;
+      } else {
+        job = pipeline.jobs[pipeline.stage];
+      }
+      if (!job && pipeline.stage >= pipeline.jobs.length) {
+        background = true;
+        const translation = pipeline.jobs.find(item => item.id === 'translate');
+        const retryAt = Number(properties.getProperty(MARKETS_TRANSLATION_QUOTA_RETRY_KEY)) || 0;
+        const publication = pipeline.jobs.find(item => item.id === 'publish');
+        job = pipeline.translationSnapshotPending && publication.status !== 'Revisar' ? publication
+          : translation.pending && now.getTime() >= retryAt ? translation : null;
+      }
+      if (job && (!marketsReviewJobReady_(settings, job.id, now) || job.workerRetryAt > now.getTime())) {
+        job.status = settings[job.id]?.enabled === false ? 'Pausado' : 'Programado';
+        properties.setProperty(MARKETS_REVIEW_PIPELINE_KEY, JSON.stringify(pipeline));
+        job = null;
+      }
+      if (!job || job.status === 'Revisar') {
+        catalogIdle = true;
+      }
+      const priority = catalogIdle ? Infinity : settings[job.id]?.priority || job.priority;
+      const slotMs = marketsReviewProtectedSlotMs_(properties);
+      const recoverySlot = capturesPending && !pipeline.leaseUntil &&
+        now.getTime() - Number(properties.getProperty('MARKETS_REVIEW_CAPTURE_RECOVERY_AT') || 0) >= slotMs;
+      const reserve = !pipeline.leaseUntil && metadata.length &&
+        now.getTime() - marketsReviewLastMetadataDispatch_(properties) >= marketsReviewProtectedSlotMs_(properties, capturesPending);
+      // A reserved turn is a single bounded metadata batch, not a new trigger.
+      // The usual priority order (including publication recovery) applies on
+      // all other turns. Avoid probing Sheets for snapshot freshness on this turn.
+      auxiliary = reserve ? [metadata[0]] :
+        marketsReviewAuxiliaryTasks_(properties, settings, now, priority, capturesPending, recoverySlot, metadata);
+      if (capturesPending && auxiliary.some(task => task.id === 'publish')) {
+        properties.setProperty('MARKETS_REVIEW_CAPTURE_RECOVERY_AT', String(now.getTime()));
+      }
+      if (auxiliary.length && !pipeline.leaseUntil) catalogIdle = true;
+      if (catalogIdle && pipeline.leaseUntil) {
+        delete pipeline.leaseUntil;
         properties.setProperty(MARKETS_REVIEW_PIPELINE_KEY, JSON.stringify(pipeline));
       }
-    } else {
-      job = pipeline.jobs[pipeline.stage];
-    }
-    if (!job && pipeline.stage >= pipeline.jobs.length) {
-      background = true;
-      const translation = pipeline.jobs.find(item => item.id === 'translate');
-      const retryAt = Number(properties.getProperty(MARKETS_TRANSLATION_QUOTA_RETRY_KEY)) || 0;
-      const publication = pipeline.jobs.find(item => item.id === 'publish');
-      job = pipeline.translationSnapshotPending && publication.status !== 'Revisar' ? publication
-        : translation.pending && now.getTime() >= retryAt ? translation : null;
-    }
-    if (job && (!marketsReviewJobReady_(settings, job.id, now) || job.workerRetryAt > now.getTime())) {
-      job.status = settings[job.id]?.enabled === false ? 'Pausado' : 'Programado';
-      properties.setProperty(MARKETS_REVIEW_PIPELINE_KEY, JSON.stringify(pipeline));
-      job = null;
-    }
-    if (!job || job.status === 'Revisar') {
-      catalogIdle = true;
-    }
-    const priority = catalogIdle ? Infinity : settings[job.id]?.priority || job.priority;
-    const recoverySlot = capturesPending && !pipeline.leaseUntil &&
-      now.getTime() - Number(properties.getProperty('MARKETS_REVIEW_CAPTURE_RECOVERY_AT') || 0) >= 15 * 60000;
-    auxiliary = marketsReviewAuxiliaryTasks_(properties, settings, now, priority, capturesPending, recoverySlot);
-    if (capturesPending && auxiliary.some(task => task.id === 'publish')) {
-      properties.setProperty('MARKETS_REVIEW_CAPTURE_RECOVERY_AT', String(now.getTime()));
-    }
-    if (auxiliary.length && !pipeline.leaseUntil) catalogIdle = true;
-    if (catalogIdle && pipeline.leaseUntil) {
-      delete pipeline.leaseUntil;
-      properties.setProperty(MARKETS_REVIEW_PIPELINE_KEY, JSON.stringify(pipeline));
-    }
-    if (!catalogIdle && pipeline.leaseUntil) {
-      job.retries++;
-      job.error = 'La ejecución anterior agotó el tiempo disponible.';
-      job.status = job.retries >= 3 ? 'Revisar' : 'Reintento pendiente';
-      job.workerRetryAt = now.getTime() + 5 * 60000 * Math.pow(2, job.retries - 1);
-      delete pipeline.leaseUntil;
-      properties.setProperty(MARKETS_REVIEW_PIPELINE_KEY, JSON.stringify(pipeline));
-      return;
-    }
-    // Una ejecución de Apps Script no puede superar los seis minutos.
-    if (!catalogIdle) {
-      pipeline.leaseUntil = now.getTime() + 7 * 60 * 1000;
-      job.status = 'En curso';
-      job.lastAttemptAt = now.toISOString();
-      if (!job.startedAt) job.startedAt = now.toISOString();
-      properties.setProperty(MARKETS_REVIEW_PIPELINE_KEY, JSON.stringify(pipeline));
+      if (!catalogIdle && pipeline.leaseUntil) {
+        job.retries++;
+        job.error = 'La ejecución anterior agotó el tiempo disponible.';
+        job.status = job.retries >= 3 ? 'Revisar' : 'Reintento pendiente';
+        job.workerRetryAt = now.getTime() + 5 * 60000 * Math.pow(2, job.retries - 1);
+        delete pipeline.leaseUntil;
+        properties.setProperty(MARKETS_REVIEW_PIPELINE_KEY, JSON.stringify(pipeline));
+        return;
+      }
+      // Una ejecución de Apps Script no puede superar los seis minutos.
+      if (!catalogIdle) {
+        pipeline.leaseUntil = now.getTime() + 7 * 60 * 1000;
+        job.status = 'En curso';
+        job.lastAttemptAt = now.toISOString();
+        if (!job.startedAt) job.startedAt = now.toISOString();
+        properties.setProperty(MARKETS_REVIEW_PIPELINE_KEY, JSON.stringify(pipeline));
+      }
     }
   } finally {
     lock.releaseLock();
@@ -268,6 +315,9 @@ function advanceMarketsReviewPipeline_() {
   if (catalogIdle) {
     for (const task of auxiliary) {
       if (runMarketsAuxiliaryTask_(properties, task)) return;
+      // Incomplete publication and failed auxiliary batches may have consumed
+      // most of the Apps Script execution, despite returning false.
+      if (Date.now() - workerStarted >= MARKETS_REVIEW_WORKER_FALLBACK_MS) return;
     }
     if (!job || job.status === 'Revisar') return;
     // A completed auxiliary check does not delay the ready pipeline stage.
@@ -562,14 +612,17 @@ function marketsAdminReviewOperations_(email) {
   const now = Date.now();
   const pipeline = readMarketsReviewPipeline_(properties);
   const activeReviewStage = pipeline?.leaseUntil > now ? pipeline.jobs[pipeline.stage]?.label || '' : '';
-  const metadataStatus = key => {
-    const state = safeJsonParse_(properties.getProperty(key) || 'null');
-    if (!state) return null;
+  const dispatch = marketsReviewMetadataDispatch_(properties);
+  const metadataStatus = id => {
+    const { state, request, retryAt, pauseUntil, ready, scheduled, lastTurn } =
+      marketsReviewMetadataEligibility_(properties, config, id, new Date(now), dispatch);
     // Never expose continuation tokens, source text or review identifiers.
-    return Object.fromEntries(['day', 'done', 'total', 'pages', 'updated', 'updatedAt', 'complete', 'runningUntil', 'windowPages', 'auditVersion', 'audit', 'lastFinding', 'lastStorefront'].map(field => [field, state[field]]));
+    const visible = state ? Object.fromEntries(['day', 'done', 'total', 'pages', 'updated', 'updatedAt', 'complete', 'completedDay', 'runningUntil', 'windowPages', 'auditVersion', 'audit', 'lastFinding', 'lastStorefront', 'lastAttemptAt', 'lastProgressAt'].map(field => [field, state[field]])) : {};
+    return { ...visible, ready, scheduled, queuedAt: request || '', retryAt, pauseUntil,
+      lastDispatchAt: lastTurn ? new Date(lastTurn).toISOString() : '' };
   };
-  const androidMetadata = metadataStatus('MARKETS_PLAY_METADATA_REFRESH');
-  const iosMetadata = metadataStatus('MARKETS_IOS_METADATA_REFRESH');
+  const androidMetadata = metadataStatus('androidMetadata');
+  const iosMetadata = metadataStatus('iosMetadata');
   const workerScheduledAt = Number(properties.getProperty('MARKETS_REVIEW_WORKER_AT')) || 0;
   const nextWorkerAt = workerScheduledAt + 60000;
   return {
@@ -581,6 +634,7 @@ function marketsAdminReviewOperations_(email) {
     health: safeJsonParse_(properties.getProperty('MARKETS_JOB_TIMING:health')),
     interval: Number(properties.getProperty(MARKETS_REVIEW_INTERVAL)) || 15,
     supervisorLast: properties.getProperty('MARKETS_REVIEW_SUPERVISOR_LAST'),
+    workerRunningUntil: safeJsonParse_(properties.getProperty(MARKETS_REVIEW_WORKER_LEASE) || 'null')?.until || 0,
     geography: typeof MARKETS_GEO_AUDIT_PROPERTY === 'string' ? safeJsonParse_(properties.getProperty(MARKETS_GEO_AUDIT_PROPERTY)) : null,
     androidMetadata, iosMetadata,
     ratingSchedule: safeJsonParse_(properties.getProperty('MARKETS_UNIFIED_RUN:ratings') || 'null'),
@@ -618,6 +672,58 @@ function marketsAdminReviewOperations_(email) {
 const MARKETS_REVIEW_MANUAL = 'MARKETS_REVIEW_MANUAL:';
 const MARKETS_REVIEW_AUX_RETRY = 'MARKETS_REVIEW_AUX_RETRY:';
 const MARKETS_REVIEW_MANUAL_IDS = ['index', 'geography', 'taxonomy', 'taxonomyTranslation', 'maintenance', 'backup', 'publish', 'androidMetadata', 'iosMetadata'];
+const MARKETS_REVIEW_METADATA_STATES = Object.freeze({ androidMetadata: 'MARKETS_PLAY_METADATA_REFRESH', iosMetadata: 'MARKETS_IOS_METADATA_REFRESH' });
+const MARKETS_REVIEW_METADATA_DISPATCH = 'MARKETS_REVIEW_METADATA_DISPATCH';
+
+// Reserve one turn in three during captures, one in two afterwards.
+// Scale to the configured interval to leave ordinary turns available.
+function marketsReviewProtectedSlotMs_(properties, capturesPending = true) {
+  const interval = Number(properties.getProperty(MARKETS_REVIEW_INTERVAL));
+  const cadence = [1, 5, 10, 15, 30].includes(interval) ? interval : 5;
+  return Math.max(capturesPending ? 15 : 10, (capturesPending ? 3 : 2) * cadence) * 60000;
+}
+
+function marketsReviewMetadataDispatch_(properties) {
+  return safeJsonParse_(properties.getProperty(MARKETS_REVIEW_METADATA_DISPATCH) || 'null') || {};
+}
+
+function marketsReviewLastMetadataDispatch_(properties) {
+  const dispatch = marketsReviewMetadataDispatch_(properties);
+  return Math.max(0, ...Object.keys(MARKETS_REVIEW_METADATA_STATES).map(id => Number(dispatch[id]) || 0));
+}
+
+function marketsReviewMetadataEligibility_(properties, settings, id, now, dispatch) {
+  const state = safeJsonParse_(properties.getProperty(MARKETS_REVIEW_METADATA_STATES[id]) || 'null');
+  const request = properties.getProperty(MARKETS_REVIEW_MANUAL + id);
+  const retry = safeJsonParse_(properties.getProperty(MARKETS_REVIEW_AUX_RETRY + id) || 'null');
+  const pauseUntil = id === 'androidMetadata' ? Number(properties.getProperty('MARKETS_PLAY_REVIEW_PAUSE')) || 0 : 0;
+  const retryAt = Math.max(Number(retry?.next) || 0, pauseUntil);
+  const scheduled = marketsReviewJobReady_(settings, id, now);
+  const day = Utilities.formatDate(now, MARKETS_CONFIG.timeZone, 'yyyy-MM-dd');
+  const completedToday = state?.complete && state.auditVersion === MARKETS_METADATA_AUDIT_VERSION && state.completedDay === day;
+  // The configured hour starts a new automatic audit; it must not interrupt
+  // an existing checkpoint at midnight or prevent an explicit manual request.
+  const ready = settings[id]?.enabled !== false && retryAt <= now.getTime() &&
+    !(state?.runningUntil > now.getTime()) && (Boolean(request) || !completedToday && (Boolean(state && !state.complete) || scheduled));
+  const lastTurn = Number(dispatch[id]) || Date.parse(state?.lastAttemptAt || state?.updatedAt || '') || 0;
+  return { state, request, retry, pauseUntil, retryAt, scheduled, ready, lastTurn };
+}
+
+function marketsReviewMetadataTasks_(properties, settings, now) {
+  const dispatch = marketsReviewMetadataDispatch_(properties);
+  const tasks = [];
+  for (const [id, run] of [
+    ['androidMetadata', typeof advanceMarketsAndroidMetadata_ === 'function' ? advanceMarketsAndroidMetadata_ : null],
+    ['iosMetadata', typeof advanceMarketsIosMetadata_ === 'function' ? advanceMarketsIosMetadata_ : null]
+  ]) {
+    if (!run) continue;
+    const eligibility = marketsReviewMetadataEligibility_(properties, settings, id, now, dispatch);
+    if (eligibility.ready) tasks.push({ id, priority: settings[id]?.priority || 6,
+      request: eligibility.request, retry: eligibility.retry, lastTurn: eligibility.lastTurn, run: manual => run(now, manual) });
+  }
+  // Oldest attempted platform first, including failed/deferred attempts.
+  return tasks.sort((a, b) => a.lastTurn - b.lastTurn);
+}
 
 function marketsReviewSnapshotRefreshDue_(properties, now) {
   if (typeof MARKETS_REVIEW_SNAPSHOT_POINTER !== 'string') return false;
@@ -625,8 +731,8 @@ function marketsReviewSnapshotRefreshDue_(properties, now) {
   if (properties.getProperty('MARKETS_REVIEW_SNAPSHOT_REPAIR')) return true;
   const migration = safeJsonParse_(properties.getProperty('MARKETS_FUNCTIONAL_MIGRATION') || 'null');
   if (migration?.ready && !migration.complete && published?.engine?.sheet !== migration.sheet) return true;
-  const ss = openMarketsSpreadsheet_(), reviewNpsEnabled = readMarketsReviewNpsEnabled_(ss);
-  if (!Array.isArray(published?.versions) || !marketsReviewSnapshotCapabilitiesMatch_(published, reviewNpsEnabled) || published.schema !== MARKETS_REVIEW_SNAPSHOT_SCHEMA ||
+  const ss = openMarketsSpreadsheet_();
+  if (!Array.isArray(published?.versions) || !marketsReviewSnapshotCapabilitiesMatch_(published) || published.schema !== MARKETS_REVIEW_SNAPSHOT_SCHEMA ||
       published.analyticsSourceVersion !== MARKETS_REVIEW_SOURCE_SCHEMA ||
       published.end !== Utilities.formatDate(now, MARKETS_CONFIG.timeZone, 'yyyy-MM-dd')) return true;
   if (published.audienceVersion !== MARKETS_REVIEW_AUDIENCE_VERSION) return true;
@@ -635,14 +741,14 @@ function marketsReviewSnapshotRefreshDue_(properties, now) {
     marketsAudienceCatalog_(ss).revision);
   const source = safeJsonParse_(properties.getProperty('MARKETS_REVIEW_ANALYTICS_SOURCE_POINTER') || 'null');
   const repair = properties.getProperty('MARKETS_REVIEW_ANALYTICS_SOURCE_REPAIR');
-  const uncovered = marketsReviewRequestedScopes_(properties, now.getTime(), reviewNpsEnabled).some(entry =>
+  const uncovered = marketsReviewRequestedScopes_(properties, now.getTime()).some(entry =>
     !published.requestedScopes?.includes(entry.id) && (source?.publishedAt === repair ||
-      !marketsReviewSourceCoversRequest_(source, entry, published.end, versions, reviewNpsEnabled)));
+      !marketsReviewSourceCoversRequest_(source, entry, published.end, versions)));
   return uncovered || JSON.stringify(published.versions) !== JSON.stringify(versions) ||
-    marketsReviewSourceRefreshDue_(properties, now.getTime(), published.end, versions, reviewNpsEnabled);
+    marketsReviewSourceRefreshDue_(properties, now.getTime(), published.end, versions);
 }
 
-function marketsReviewAuxiliaryTasks_(properties, settings, now, priority, capturesPending = false, recoverySlot = false) {
+function marketsReviewAuxiliaryTasks_(properties, settings, now, priority, capturesPending = false, recoverySlot = false, metadata = marketsReviewMetadataTasks_(properties, settings, now)) {
   const snapshot = safeJsonParse_(properties.getProperty('MARKETS_REVIEW_SNAPSHOT_POINTER') || 'null');
   const maxStale = typeof marketsReviewStaleMaxSeconds_ === 'function'
     ? marketsReviewStaleMaxSeconds_(properties.getProperty('MARKETS_REVIEW_STALE_MAX_SECONDS')) : 3600;
@@ -659,24 +765,32 @@ function marketsReviewAuxiliaryTasks_(properties, settings, now, priority, captu
     }},
     { id: 'geography', priority: 3, run: () => advanceMarketsAndroidGeography_(now) },
     { id: 'taxonomyTranslation', priority: 4, run: () => advanceMarketsFunctionalCatalog_({ sync: false, translate: true }) },
-    { id: 'publish', priority: 5, manualOnly: !marketsReviewSnapshotRefreshDue_(properties, now),
-      run: () => publishMarketsReviewSnapshot_().complete },
+    { id: 'publish', priority: 5, run: () => publishMarketsReviewSnapshot_().complete },
     { id: 'health', priority: 6, run: () => advanceMarketsScheduledOperations_(now, true) },
-    { id: 'androidMetadata', priority: 6, run: manual => typeof advanceMarketsAndroidMetadata_ === 'function' && advanceMarketsAndroidMetadata_(now, manual) },
-    { id: 'iosMetadata', priority: 6, run: manual => typeof advanceMarketsIosMetadata_ === 'function' && advanceMarketsIosMetadata_(now, manual) },
     { id: 'taxonomy', priority: 6, run: () => advanceMarketsFunctionalCatalog_({ sync: true, translate: false }) },
     { id: 'maintenance', priority: 6, run: manual => typeof advanceMarketsReviewMaintenance_ === 'function' && advanceMarketsReviewMaintenance_(now, manual) },
     { id: 'backup', priority: 6, run: manual => typeof advanceMarketsMonthlyBackup_ === 'function' && advanceMarketsMonthlyBackup_(now, manual) }
   ];
   const previous = properties.getProperty('MARKETS_REVIEW_LAST_AUX');
-  return tasks.map(task => ({
+  const eligible = tasks.map(task => ({
     ...task, priority: task.id === 'publish' && publishOverdue ? (capturesPending ? 0 : 3) : settings[task.id]?.priority || task.priority,
     request: properties.getProperty(MARKETS_REVIEW_MANUAL + task.id),
     retry: safeJsonParse_(properties.getProperty(MARKETS_REVIEW_AUX_RETRY + task.id) || 'null')
   })).filter(task => (!capturesPending || (task.id === 'publish' && recoverySlot && publishOverdue)) &&
-    task.priority < priority && (!task.manualOnly || task.request) &&
-    marketsReviewJobReady_(settings, task.id, now) && (!task.retry || task.retry.next <= now.getTime()))
-    .sort((a, b) => a.priority - b.priority || Number(a.id === previous) - Number(b.id === previous));
+    task.priority < priority && marketsReviewJobReady_(settings, task.id, now) &&
+    (!task.retry || task.retry.next <= now.getTime()))
+    .filter(task => {
+      if (task.id !== 'publish' || task.request) return true;
+      // Do not open the workbook to test publication when it is ineligible.
+      // A failing freshness probe must not abort scheduling other jobs.
+      try { return marketsReviewSnapshotRefreshDue_(properties, now); }
+      catch (error) {
+        console.warn('Supervisor: no se pudo comprobar la publicación: ' + errorToString_(error).slice(0, 180));
+        return true; // The normal publisher records the error and backoff.
+      }
+    });
+  if (!capturesPending) eligible.push(...metadata.filter(task => task.priority < priority));
+  return eligible.sort((a, b) => a.priority - b.priority || Number(a.id === previous) - Number(b.id === previous));
 }
 
 function runMarketsAuxiliaryTask_(properties, task) {
@@ -692,6 +806,10 @@ function runMarketsAuxiliaryTask_(properties, task) {
       ...(status === 'OK' ? { lastSuccessAt: new Date().toISOString() } : { lastFailureAt: new Date().toISOString() }) }));
   };
   try {
+    if (Object.hasOwn(MARKETS_REVIEW_METADATA_STATES, task.id)) {
+      const dispatch = marketsReviewMetadataDispatch_(properties);
+      properties.setProperty(MARKETS_REVIEW_METADATA_DISPATCH, JSON.stringify({ ...dispatch, [task.id]: started }));
+    }
     const advanced = task.run(Boolean(task.request));
     if (advanced === null) return false;
     if (task.id === 'publish' && !advanced) {
@@ -713,8 +831,12 @@ function runMarketsAuxiliaryTask_(properties, task) {
     // quedar seis horas en backoff. Los demás errores mantienen su política.
     const next = Date.now() + (task.id === 'publish' && error.code === 'REVIEW_INDEX_PENDING'
       ? 5 : failures >= 3 ? 6 * 60 : 5 * Math.pow(2, failures - 1)) * 60000;
-    properties.setProperty(retryKey, JSON.stringify({ failures: failures >= 3 ? 0 : failures, next,
-      error: errorToString_(error).slice(0, 180) }));
+    const detail = errorToString_(error).slice(0, 180);
+    properties.setProperty(retryKey, JSON.stringify({ failures: failures >= 3 ? 0 : failures, next, error: detail }));
+    if (Object.hasOwn(MARKETS_REVIEW_METADATA_STATES, task.id)) {
+      console.warn(JSON.stringify({ operation: 'review-metadata-dispatch', job: task.id, status: 'ERROR',
+        durationMs: Date.now() - started, retryAt: next, error: detail }));
+    }
     return false;
   }
 }
