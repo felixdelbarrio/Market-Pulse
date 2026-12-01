@@ -339,6 +339,16 @@
       if(combined?.points.some(point=>finite(point.monthly)))panels.unshift(combined);
       return {periods,views:panels};
     }
+    function monthlyRatingSummary(history,period){
+      const model=ratingTrendModel(history,[period]);
+      const combined=model.views.find(view=>view.id==="ALL")?.points[0];
+      const platforms=model.views.filter(view=>view.id!=="ALL").map(view=>{
+        const point=view.points[0];
+        return {id:view.id,rating:point.monthly,volume:point.volume,
+          weight:combined?(view.id==="iOS"?combined.iosWeight:combined.androidWeight):null};
+      });
+      return {period,platforms,volume:combined?.volume??platforms[0]?.volume??null,weightedRating:combined?.monthly??null};
+    }
     function annualRatingTrendModel(trends,snapshot,selection,period){
       if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(period||""))return {periods:[],views:[]};
       const year=period.slice(0,4),length=Number(period.slice(5,7));
@@ -360,6 +370,6 @@
       const specific=selected.filter(value=>value!=="ALL");
       return specific.length?specific:["ALL"];
     }
-    window.MarketsDomain=Object.freeze({config,browserMarket,benchmarkWeightedRows,finite,sum,sumOrNull,mean,weightedMean,groupBy,appName,isCriticalPlatform,selectionRows,coverageRows,trendRows,uniqueStoreRows,volumeSummary,rankRows,countBbvaLeaders,availablePeriods,periodModel,ratingAt,evolutionKpis,prepareSeries,latestValue,ratingComparison,monthlyCalendarPeriods,monthlyRatingMatrix,previousCalendarMonth,ratingRoundingHalfStep,monthlyNewReviewImpact,monthlyNewReviewHistory,ratingTrendModel,annualRatingTrendModel,monthlyVoiceScope,monthlyVoiceVolumeDetail,exclusiveScopeSelection});
+    window.MarketsDomain=Object.freeze({config,browserMarket,benchmarkWeightedRows,finite,sum,sumOrNull,mean,weightedMean,groupBy,appName,isCriticalPlatform,selectionRows,coverageRows,trendRows,uniqueStoreRows,volumeSummary,rankRows,countBbvaLeaders,availablePeriods,periodModel,ratingAt,evolutionKpis,prepareSeries,latestValue,ratingComparison,monthlyCalendarPeriods,monthlyRatingMatrix,previousCalendarMonth,ratingRoundingHalfStep,monthlyNewReviewImpact,monthlyNewReviewHistory,ratingTrendModel,monthlyRatingSummary,annualRatingTrendModel,monthlyVoiceScope,monthlyVoiceVolumeDetail,exclusiveScopeSelection});
   })();
 </script>

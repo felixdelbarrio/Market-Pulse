@@ -8,6 +8,18 @@
     const $=id=>document.getElementById(id);
     const bindOptional=(id,event,handler)=>$(id)?.addEventListener(event,handler);
     const interfaceCopy={
+      "Rating del mes y peso por plataforma":["Monthly rating and platform weight", "Aylık puan ve platform ağırlığı"],
+      "Rating medio estimado de las nuevas valoraciones · iOS y Android":["Estimated average of new ratings · iOS and Android", "Yeni puanlamaların tahmini ortalaması · iOS ve Android"],
+      "valoraciones comparables":["comparable ratings", "karşılaştırılabilir puanlama"],
+      "del peso":["of the weight", "ağırlık payı"],
+      "Rating medio ponderado del mes":["Weighted average rating for the month", "Aylık ağırlıklı ortalama puan"],
+      "A mayor peso, mayor influencia en el rating ponderado.":["A higher weight has a greater influence on the weighted rating.", "Ağırlık arttıkça ağırlıklı puana etkisi artar."],
+      "Sin ponderación conjunta: faltan datos comparables de {platform}.":["No combined average: comparable {platform} data is missing.", "Birleşik ortalama yok: {platform} için karşılaştırılabilir veri eksik."],
+      "Solo valoraciones en estrellas de fichas comparables. Los ratings se estiman con dos cierres consecutivos; los pesos se calculan por volumen mensual, no por reseñas ni por pesos del catálogo.":["Only star ratings from comparable listings. Scores are estimated from two consecutive closes; weights use monthly rating volume, not written reviews or catalogue weights.", "Yalnızca karşılaştırılabilir kayıtların yıldız puanları. Puanlar iki ardışık kapanıştan tahmin edilir; ağırlıklar yorum veya katalog ağırlığına değil, aylık puanlama hacmine dayanır."],
+      "Mes en curso · provisional":["Current month · provisional", "İçinde bulunulan ay · geçici"],
+      "Sin valoraciones comparables para este mes":["No comparable ratings for this month","Bu ay için karşılaştırılabilir puanlama yok"],
+      "Rating del mes no disponible":["Monthly rating unavailable", "Aylık puan mevcut değil"],
+      "Los demás indicadores siguen disponibles.":["Other available indicators remain visible.", "Diğer mevcut göstergeler görünür kalır."],
       "Rating de las valoraciones del mes frente al rating acumulado.":["Monthly ratings versus the cumulative rating.","Aylık puanlamalar ile birikimli puanın karşılaştırması."],
       "¿Qué peso tiene cada plataforma?":["How much weight does each platform have?","Her platformun ağırlığı nedir?"],
       "Valoraciones del mes que entran en la media ponderada.":["Monthly ratings included in the weighted average.","Ağırlıklı ortalamaya giren aylık puanlamalar."],
@@ -1020,7 +1032,7 @@
       const hit=reviewResponses.get(reviewResponseKey("review:analytics",monthlyMixScope(period)));
       return hit?.expires>Date.now()?hit.value.reviewMix:null;
     }
-    let monthlyVoiceCache, monthlyVoiceRendered;
+    let monthlyVoiceCache, monthlyVoiceRendered, monthlyRatingSummaryRendered;
     function monthlyVoiceModels(period,trends){
       const selected={...selection(),app:state.evolutionApp};
       const key=JSON.stringify([selected,period,state.meta?.dataDate]);
@@ -1084,6 +1096,45 @@
         ["Geografía","Plataforma","Ámbito","Indicador","Unidad",...periods],
         reportRows.map(([code,...values])=>[code==="ALL"?"Todas":countryLabel(code),...values]));
       else exportSheets.evolution.delete("Voz nueva mes a mes");
+    }
+
+    // A projection of the already memoized rating history. Review filters and
+    // async review responses never change this card or its Excel sheet.
+    const monthlyRatingSummarySheet="Rating y peso del mes";
+    const monthlyRatingSummaryMethod="Solo valoraciones en estrellas de fichas comparables. Los ratings se estiman con dos cierres consecutivos; los pesos se calculan por volumen mensual, no por reseñas ni por pesos del catálogo.";
+    function renderMonthlyRatingSummary(period){
+      const target=$("monthly-rating-summary"),meta=$("monthly-rating-summary-meta"),status=$("monthly-rating-summary-status");
+      if(!target||!meta||!status)return;
+      const source=monthlyVoiceCache;
+      const provisional=period===reviewDates().end.slice(0,7);
+      const key=JSON.stringify([period,state.country,state.evolutionApp,appLanguage,state.trendsLoading,state.trendsUnavailable,provisional]);
+      if(monthlyRatingSummaryRendered?.source===source&&monthlyRatingSummaryRendered?.key===key)return;
+      exportSheets.evolution.delete(monthlyRatingSummarySheet);
+      monthlyRatingSummaryRendered=null;
+      try{
+        // Never reuse a previous month or geography if a render has failed.
+        const model=source?(source.ratingSummary?.period===period?source.ratingSummary:(source.ratingSummary=D.monthlyRatingSummary(source.history,period))):D.monthlyRatingSummary(null,period);
+        const historyStatus=state.trendsLoading?"Histórico de ratings en carga · se muestran los datos disponibles.":state.trendsUnavailable?"Histórico de ratings incompleto · se muestran los datos disponibles.":"";
+        meta.textContent=[monthLabel(period),countryLabel(state.country),state.evolutionApp].filter(Boolean).join(" · ");
+        target.innerHTML=C.monthlyRatingSummary(model,{format:fmt,integer,translate,method:monthlyRatingSummaryMethod,pending:state.trendsLoading});
+        status.textContent=[provisional?translate("Mes en curso · provisional"):"",historyStatus?translate(historyStatus):""].filter(Boolean).join(" · ");
+        const combined=D.finite(model.weightedRating), missing=model.platforms.length===1?(model.platforms[0].id==="iOS"?"Android":"iOS"):"";
+        const rows=model.platforms.map(point=>[point.id,point.rating,point.volume,point.weight]);
+        if(combined)rows.push(["Total iOS y Android",model.weightedRating,model.volume,100]);
+        if(!rows.length)rows.push(["Sin datos comparables",null,null,null]);
+        setExportSheet("evolution",monthlyRatingSummarySheet,state.country,
+          [["Mes de cierre",period],["Aplicación",state.evolutionApp],["Ámbito","iOS y Android"],
+            ["Ratings: fecha de recopilación",state.meta?.dataDate||""],["Estado de ratings",historyStatus||(model.platforms.length?"Disponible":"Sin datos comparables")],
+            ["Periodo",provisional?"Mes en curso · provisional":"Cierre seleccionado"],
+            ["Ponderación conjunta",combined?"Disponible":missing?`Sin ponderación conjunta: faltan datos comparables de ${missing}.`:"Sin datos comparables"],
+            ["Método",monthlyRatingSummaryMethod],["Filtros de reseñas","Comentarios e Inferir datos no aplican a las valoraciones de tienda."],
+            ["Precisión","Datos numéricos originales; pesos en porcentaje (0–100). Celdas vacías = sin dato."]],
+          ["Plataforma","Rating medio de las valoraciones del mes","Valoraciones comparables","Peso en la ponderación (%)"],rows);
+        monthlyRatingSummaryRendered={source,key};
+      }catch(error){
+        target.innerHTML=U.empty(translate("Rating del mes no disponible"),translate("Los demás indicadores siguen disponibles."));
+        status.textContent="";trackUsage("ERROR","evolution","MONTHLY_RATING_SUMMARY",error?.message||String(error));
+      }
     }
 
     // Independent compact request. The matrix and its export never await it;
@@ -1211,6 +1262,7 @@
     const reviewScope=()=>reviewDrilldown?.scope||reviewSelection||initialComments();
 
     // Preload the default scopes one at a time, without falling back to a historical Sheet scan.
+    // The monthly rating summary uses the same warmed trend rows (rating and count); no extra prewarm RPC.
     function warmViewsAfterBootstrap(){
       if(navigator.connection?.saveData)return;
       const steps=[
@@ -2241,6 +2293,7 @@
         if(!state.evolutionApp)resetMonthlyReviews();
         renderMonthlyVoice(month,published);
         if(state.evolutionApp){loadMonthlyMix(month);if(!state.trendsLoading)loadMonthlyReviews(month);}
+        renderMonthlyRatingSummary(month);
         return;
       }
       const apps=evolutionApps();
@@ -2259,6 +2312,7 @@
       $("monthly-pulse-title").textContent=translate("Voz nueva mes a mes");
       renderMonthlyVoice(month,publishedTrends);
       if(state.evolutionApp){loadMonthlyMix(month);loadMonthlyReviews(month);}
+      renderMonthlyRatingSummary(month);
     }
     function renderSeriesSummary(series,period){$("annual-series").innerHTML=series.map((item,index)=>{const points=[...item.points].filter(point=>D.finite(point.value)&&point.month<=period).sort((a,b)=>a.month.localeCompare(b.month)),current=points.at(-1),previous=points.at(-2),change=current&&previous?current.value-previous.value:null,color=T.chart.palette[index%T.chart.palette.length];return`<article class="series-card"><i class="series-dot" style="background:${color}"></i><div><strong>${U.esc(item.label)}</strong><span>${fmt(current?.value,2)} · ${current?monthLabel(current.month):"sin dato"}</span></div><b class="${change>0?"delta-up":change<0?"delta-down":""}">${signed(change)}</b></article>`}).join("")}
 
@@ -3102,6 +3156,10 @@
           sheets=[{name:"Comentarios",filters,header:reviewExportHeader,rows:rows.map(row=>reviewExportRow(row,topics))}];
         }else{
           sheets=[...(exportSheets[view]?.values()||[])].filter(sheet=>sheet.country===country);
+          if(view==="evolution"){
+            const summary=sheets.findIndex(sheet=>sheet.name==="Rating y peso del mes");
+            if(summary>0)sheets.unshift(sheets.splice(summary,1)[0]);
+          }
           if(view==="analytics"&&sheets.length){
             const names=new Set(sheets.map(sheet=>sheet.name)),scope=annualScope();
             const rating=annualRatingState==="ready"?(annualRatingSheets.some(name=>names.has(name))?"Disponible":"Sin datos comparables"):annualRatingState==="loading"?"Histórico en carga":"Histórico incompleto";

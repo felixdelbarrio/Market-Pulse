@@ -62,6 +62,22 @@
       const boards=(groups||[]).map(group=>`<section class="rating-board"><header><strong>${ui.esc(group.platform)}</strong><span>${group.rows.length} ${group.rows.length===1?"referencia":"referencias"}</span></header><ol>${group.rows.map(row=>{const value=finite(row.rating)?row.rating:0;return`<li><span class="rating-bar-label" title="${ui.esc(options.label(row))}">${ui.esc(options.label(row))}</span><span class="rating-bar-metric"><span class="rating-bar-track"><i style="width:${Math.max(0,Math.min(100,value/5*100))}%"></i></span><b aria-label="Rating ${ui.esc(options.format(value,1))} sobre 5">${ui.esc(options.format(value,1))}</b></span></li>`}).join("")}</ol></section>`).join("");
       return boards?`<div class="rating-comparison-grid">${boards}</div>`:ui.empty("Sin ratings comparables","Prueba otro mercado o plataforma.");
     }
+    // The monthly card consumes the exact cohort used by the annual curves.
+    function monthlyRatingSummary(model,options){
+      const ui=window.MarketsUI,{finite}=window.MarketsDomain,translate=options.translate||String;
+      const label=(key,values)=>ui.esc(translate(key,values));
+      if(!model.platforms.length)return options.pending?ui.loading(translate("Cargando el histórico de ratings")):ui.empty(translate("Sin valoraciones comparables para este mes"),translate("Se requieren dos cierres consecutivos fiables de una ficha independiente."));
+      const combined=finite(model.weightedRating);
+      const share=value=>options.format(value,Number.isInteger(value)?0:1)+" %";
+      const total=`<p class="monthly-rating-summary-total"><strong>${ui.esc(options.integer(model.volume))}</strong> ${label("valoraciones comparables")}</p>`;
+      const cards=model.platforms.map(point=>{
+        const icon=window.MarketPlatformIcons?.[point.id];
+        return `<article class="monthly-rating-summary-store" data-summary-platform="${ui.esc(point.id)}"><header><i aria-hidden="true"></i>${icon?`<img class="platform-logo" src="${ui.esc(icon)}" alt="">`:""}<strong>${ui.esc(point.id)}</strong><small>${label(point.id==="iOS"?"Apple Store":"Google Play")}</small></header><div class="monthly-rating-summary-score"><strong>${ui.esc(options.format(point.rating,2))}</strong><small>/ 5</small></div><p>${ui.esc(options.integer(point.volume))} ${label("valoraciones")}</p>${combined?`<div class="monthly-rating-summary-weight"><strong>${ui.esc(share(point.weight))}</strong> <span>${label("del peso")}</span></div>`:""}</article>`;
+      }).join("");
+      const split=combined?`<div class="monthly-rating-summary-bar" role="img" aria-label="${ui.esc(model.platforms.map(point=>point.id+" "+share(point.weight)).join(" · "))}">${model.platforms.map(point=>`<span data-summary-platform="${ui.esc(point.id)}" style="width:${point.weight}%"></span>`).join("")}</div>`:"";
+      const result=combined?`<div class="monthly-rating-summary-result"><div><span>${label("Rating medio ponderado del mes")}</span><div class="monthly-rating-summary-score"><strong>${ui.esc(options.format(model.weightedRating,2))}</strong><small>/ 5</small></div></div><p>${label("A mayor peso, mayor influencia en el rating ponderado.")}</p></div>`:`<p class="monthly-rating-summary-partial">${label("Sin ponderación conjunta: faltan datos comparables de {platform}.",{platform:model.platforms[0].id==="iOS"?"Android":"iOS"})}</p>`;
+      return `${total}<div class="monthly-rating-summary-grid${combined?"":" single"}">${cards}</div>${split}${result}<p class="monthly-rating-summary-method">${label(options.method)}</p>`;
+    }
     function monthlyVoice(matrix,history,options){
       const ui=window.MarketsUI,{finite,config,monthlyVoiceVolumeDetail}=window.MarketsDomain,translate=options.translate||String;
       const months=matrix?.periods||[];
@@ -253,6 +269,6 @@
       const axis=esc(translate("N.º de reseñas"));
       return legend+`<div class="review-gap-mobile review-block-count-mobile">${mobile}<div class="review-block-count-axis"><div class="review-gap-mobile-axis"><span>${integer(-high)}</span><span>0</span><span>${integer(high)}</span></div></div><p>${axis}</p></div><div class="review-gap-plot"><svg viewBox="0 0 ${width} ${bottom+48}" role="group" aria-label="${esc(ariaLabel)}"><rect class="gap-background" x="${left}" y="${top}" width="${plotWidth}" height="${bottom-top}"/>${ticks}${desktop}<text x="${(left+width-right)/2}" y="${bottom+40}" text-anchor="middle">${axis}</text></svg></div>`;
     }
-    window.MarketsCharts=Object.freeze({reviewBlockCounts,lineChart,annualRatingVolumeChart,ratingBars,monthlyVoice});
+    window.MarketsCharts=Object.freeze({reviewBlockCounts,lineChart,annualRatingVolumeChart,ratingBars,monthlyRatingSummary,monthlyVoice});
   })();
 </script>
