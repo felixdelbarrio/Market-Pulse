@@ -344,6 +344,7 @@
       "Reseñas destacadas por nuestros clientes":["Reviews highlighted by our customers","Müşterilerimizin öne çıkardığı yorumlar"],
       "Por market":["By app store","Mağazaya göre"],
       "Ponderado":["Weighted","Ağırlıklı"],
+      "Ranking parcial · datos disponibles":["Partial ranking · available data","Kısmi sıralama · mevcut veriler"],
       "Solo bancos":["Banks only","Yalnızca bankalar"],
       "Fintech y Neobancos":["Fintech and neobanks","Fintek ve neobankalar"],
       "Todo el mercado":["Entire market","Tüm pazar"],
@@ -1114,6 +1115,14 @@
       for(const [name,rows] of boardsForExport)setExportSheet("benchmark",name,state.country,filters,
         ["Posición","Aplicación","Rating","Variación a 30 días","Market"],
         D.rankRows(rows).map(row=>[row.computedRank,D.appName(row),row.rating,row.delta30d,row.storeUrl]));
+    }
+    // Shared board for both benchmark modes; keep the rank computation in Domain.
+    function renderPlatformBoard(label,rows,platforms){
+      const ranked=D.rankRows(rows);
+      const complete=ranked.every(row=>row.rankingComplete===true);
+      const detail=complete?(D.config.storeLabels[label]||translate("Por market")):translate("Ranking parcial · datos disponibles");
+      const heading=label==="Ponderado"&&complete?translate("Media ponderada"):detail;
+      return `<section class="platform-board" aria-label="${U.esc(translate(label))}"><header class="platform-head"><strong>${platforms.map(platformIcon).join("")}${U.esc(translate(label))}</strong><span>${U.esc(heading)}</span></header><ol class="rank-list">${ranked.map(renderRankRow).join("")}</ol></section>`;
     }
     function renderRankRow(row){const linked=Boolean(row.storeUrl),tag=linked?"a":"div";return`<li class="rank-item"><${tag} class="rank-row${row.isBbva?" bbva":""}${linked?" market-link":""}"${linked?marketLinkAttributes(row,row.countryCode):""}><span class="rank-number">${row.computedRank??"—"}</span>${appLogo(row)}<div class="app-info"><strong>${U.esc(D.appName(row))}</strong><span>${row.isBbva?"BBVA Empresas":row.segment==="BANK"?"Banca":"Fintech / Neobanco"}</span></div><div class="rank-metric"><strong>${fmt(row.rating,2)}</strong><span class="${row.delta30d>0?"delta-up":row.delta30d<0?"delta-down":""}">${signed(row.delta30d)}</span></div>${linked?`<span class="rank-open" aria-hidden="true"><span>Market</span>${U.icon("external")}</span>`:""}</${tag}></li>`}
     function appLogo(row){const url=state.meta.logos?.[row.appKey];return`<span class="app-logo">${url?`<img src="${U.esc(url)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">`:""}<b>${U.esc(initials(D.appName(row)))}</b></span>`}
