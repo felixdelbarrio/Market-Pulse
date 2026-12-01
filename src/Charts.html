@@ -1,28 +1,61 @@
 <script>
   (()=>{
     "use strict";
+    function calendarChartGeometry(months,options,theme){
+      const compact=options.compact===true,width=compact?Math.max(260,Math.min(780,Number(options.width)||360)):theme.width,
+        left=compact?38:theme.left,right=compact?30:theme.right,fontSize=compact?11:theme.fontSize,plotW=width-left-right;
+      const index=new Map(months.map((month,i)=>[month,i])),slot=plotW/Math.max(1,months.length);
+      const x=month=>left+(options.centerCategories?(index.get(month)+.5)*slot:months.length===1?plotW/2:index.get(month)/(months.length-1)*plotW);
+      const step=compact?Math.max(1,Math.ceil((months.length-1)/Math.max(1,Math.floor(plotW/66)))):options.centerCategories?Math.max(1,Math.ceil(60/slot)):Math.max(1,Math.ceil(months.length/8));
+      const labels=(height,ui)=>months.map((month,i)=>i===0||i===months.length-1||(i%step===0&&(!compact||x(months.at(-1))-x(month)>=48))?`<text x="${x(month)}" y="${height-16}" text-anchor="middle" fill="${theme.axis}" font-size="${fontSize}">${ui.esc(options.monthLabel(month))}</text>`:"").join("");
+      const bands=(top,bottom,ui)=>options.centerCategories?months.map(month=>`<rect class="annual-month-band" data-month-band="${ui.esc(month)}" x="${x(month)-slot*.48}" y="${top}" width="${slot*.96}" height="${bottom-top}" rx="4"/>`).join(""):"";
+      return {width,left,right,fontSize,plotW,index,slot,x,labels,bands,compact};
+    }
     function lineChart(series,options){
       const ui=window.MarketsUI,theme=window.MarketsTheme.chart,finite=window.MarketsDomain.finite;
-      const visible=(series||[]).slice(0,options.maxSeries??12).map(item=>({...item,points:(item.points||[]).filter(point=>!options.period||point.month<=options.period)})).filter(item=>item.points.length);
+      const visible=(series||[]).slice(0,options.maxSeries??12).map(item=>({...item,points:(item.points||[]).filter(point=>!options.period||point.month<=options.period)})).filter(item=>item.points.some(point=>finite(point.value)));
       if(!visible.length)return{svg:ui.empty("Sin datos para esta selección","No existen observaciones con los filtros y el periodo elegidos."),series:[]};
       const months=options.months||[...new Set(visible.flatMap(item=>item.points.map(point=>point.month)))].sort();
-      const monthIndex=new Map(months.map((month,index)=>[month,index]));
-      const values=visible.flatMap(item=>item.points.map(point=>point.value)).filter(finite);
+      const geometry=calendarChartGeometry(months,options,theme),monthIndex=geometry.index;
+      const values=(options.domainValues||visible.flatMap(item=>item.points.map(point=>point.value))).filter(finite);
       let min=Math.max(1,Math.floor((Math.min(...values)-.12)*10)/10),max=Math.min(5,Math.ceil((Math.max(...values)+.12)*10)/10);if(max-min<.4){min=Math.max(1,min-.2);max=Math.min(5,max+.2)}
-      const compact=options.compact===true;
-      // A mobile viewBox uses actual-sized text and a smaller plot, not a desktop SVG forced into a scroll container.
-      const width=compact?Math.max(260,Math.min(780,Number(options.width)||360)):theme.width,height=compact?244:theme.height,
-        left=compact?38:theme.left,right=compact?30:theme.right,top=compact?16:theme.top,bottom=compact?36:theme.bottom,
-        fontSize=compact?11:theme.fontSize,plotW=width-left-right,plotH=height-top-bottom;
-      const x=month=>left+(months.length===1?plotW/2:monthIndex.get(month)/(months.length-1)*plotW);const y=value=>top+(max-value)/(max-min)*plotH;
-      const ticks=Array.from({length:5},(_,index)=>min+(max-min)*index/4);
-      const step=compact?Math.max(1,Math.ceil((months.length-1)/Math.max(1,Math.floor(plotW/66)))):Math.max(1,Math.ceil(months.length/8));
+      // Centered annual comparison uses regular, readable numeric ticks.
+      let tickStep=null;
+      if(options.centerCategories){
+        const range=max-min;tickStep=range<=.6?.1:range<=1.2?.2:range<=2.5?.5:1;
+        min=Math.max(1,Math.floor((min+1e-8)/tickStep)*tickStep);max=Math.min(5,Math.ceil((max-1e-8)/tickStep)*tickStep);
+      }
+      const {compact,width,left,right,fontSize,x}=geometry,height=compact?244:theme.height,
+        top=compact?16:theme.top,bottom=compact?36:theme.bottom,plotH=height-top-bottom;
+      const y=value=>top+(max-value)/(max-min)*plotH;
+      const ticks=tickStep?Array.from({length:Math.round((max-min)/tickStep)+1},(_,i)=>min+i*tickStep):Array.from({length:5},(_,index)=>min+(max-min)*index/4);
       const grid=ticks.map(value=>`<g><line x1="${left}" y1="${y(value)}" x2="${width-right}" y2="${y(value)}" stroke="${theme.grid}"/><text x="${left-12}" y="${y(value)+4}" text-anchor="end" fill="${theme.axis}" font-size="${fontSize}">${options.format(value,1)}</text></g>`).join("");
-      const labels=months.map((month,index)=>index===0||index===months.length-1||(index%step===0&&(!compact||x(months.at(-1))-x(month)>=48))?`<text x="${x(month)}" y="${height-16}" text-anchor="middle" fill="${theme.axis}" font-size="${fontSize}">${ui.esc(options.monthLabel(month))}</text>`:"").join("");
-      const lines=visible.map((item,index)=>{const color=theme.palette[index%theme.palette.length];const points=item.points.filter(point=>finite(point.value)).sort((a,b)=>a.month.localeCompare(b.month));const path=points.map((point,position)=>`${position?"L":"M"}${x(point.month).toFixed(1)},${y(point.value).toFixed(1)}`).join(" ");const circles=points.map(point=>`<circle class="chart-point" tabindex="0" cx="${x(point.month)}" cy="${y(point.value)}" r="${theme.pointRadius}" fill="${color}" stroke="${theme.surface}" stroke-width="${theme.pointStroke}" data-label="${ui.esc(item.label)}" data-month="${ui.esc(options.monthLabel(point.month))}" data-value="${options.format(point.value,2)}"></circle>`).join("");return`<path d="${path}" fill="none" stroke="${color}" stroke-width="${item.isBbva?theme.focusLineWidth:theme.lineWidth}" stroke-linejoin="round" stroke-linecap="round" opacity="${item.isBbva?1:.82}"/>${circles}`}).join("");
+      const labels=geometry.labels(height,ui);
+      const lines=visible.map((item,index)=>{const palette=options.palette||theme.palette,color=palette[index%palette.length];const points=item.points.filter(point=>finite(point.value)).sort((a,b)=>a.month.localeCompare(b.month));const path=points.map((point,position)=>`${position&&(options.connectGaps!==false||monthIndex.get(point.month)===monthIndex.get(points[position-1].month)+1)?"L":"M"}${x(point.month).toFixed(1)},${y(point.value).toFixed(1)}`).join(" ");const circles=points.map(point=>`<circle class="chart-point" tabindex="0" cx="${x(point.month)}" cy="${y(point.value)}" r="${theme.pointRadius}" fill="${color}" stroke="${theme.surface}" stroke-width="${theme.pointStroke}" ${options.pointType?`data-point="${ui.esc(options.pointType)}" `:""}aria-label="${ui.esc(item.label+" · "+options.monthLabel(point.month)+" · "+options.format(point.value,2))}" data-label="${ui.esc(item.label)}" data-month="${ui.esc(options.monthLabel(point.month))}" data-value="${options.format(point.value,2)}"${options.centerCategories?` data-calendar-month="${ui.esc(point.month)}"`:""}${point.detail?` data-detail="${ui.esc(point.detail)}"`:""}></circle>`).join("");return`<path d="${path}" fill="none" stroke="${color}" stroke-width="${item.isBbva?theme.focusLineWidth:theme.lineWidth}" stroke-linejoin="round" stroke-linecap="round"${item.dashed?' stroke-dasharray="6 4"':""} opacity="${item.isBbva?1:.82}"/>${circles}`}).join("");
       const scope=options.context,idPrefix=options.idPrefix||"markets";
-      const svg=`<svg viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="${idPrefix}-chart-title ${idPrefix}-chart-desc"><title id="${idPrefix}-chart-title">Evolución mensual de ratings</title><desc id="${idPrefix}-chart-desc">${ui.esc(scope)}. Periodo hasta ${ui.esc(options.monthLabel(months.at(-1)))}</desc>${grid}<line x1="${left}" y1="${top}" x2="${left}" y2="${height-bottom}" stroke="${theme.axis}"/>${labels}${lines}</svg>`;
+      const svg=`<svg viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="${idPrefix}-chart-title ${idPrefix}-chart-desc"><title id="${idPrefix}-chart-title">${ui.esc(options.title||"Evolución mensual de ratings")}</title><desc id="${idPrefix}-chart-desc">${ui.esc(scope)}. Periodo hasta ${ui.esc(options.monthLabel(months.at(-1)))}</desc>${geometry.bands(top,height-bottom,ui)}${grid}<line x1="${left}" y1="${top}" x2="${left}" y2="${height-bottom}" stroke="${theme.axis}"/>${labels}${lines}</svg>`;
       return{svg,series:visible};
+    }
+    // Aligned stacked volume for the precise cohort used by the weighted rating.
+    function annualRatingVolumeChart(points,options){
+      const ui=window.MarketsUI,theme=window.MarketsTheme.chart,finite=window.MarketsDomain.finite;
+      const months=options.months||points.map(point=>point.month),g=calendarChartGeometry(months,{...options,centerCategories:true},theme);
+      const visible=points.filter(point=>finite(point.volume)&&point.volume>0&&point.iosVolume>0&&point.androidVolume>0);
+      if(!visible.length)return "";
+      const maximum=Math.max(...visible.map(point=>point.volume)),rawStep=Math.max(1,maximum/4),power=Math.pow(10,Math.floor(Math.log10(rawStep))),
+        step=Math.max(1,[1,2,5,10].map(n=>n*power).reduce((a,b)=>Math.abs(a-rawStep)<=Math.abs(b-rawStep)?a:b)),max=step*Math.ceil(maximum/step);
+      const height=g.compact?184:218,top=30,bottom=height-(g.compact?36:48),plotH=bottom-top;
+      const y=value=>bottom-value/max*plotH,barWidth=Math.min(56,g.slot*.66),labelSize=g.compact?10:12;
+      const axisCount=value=>g.compact&&value>=1000?(value>=1000000?options.format(value/1000000,value%1000000?1:0)+"M":options.format(value/1000,value%1000?1:0)+"k"):options.compactInteger(value);
+      const grid=Array.from({length:Math.round(max/step)+1},(_,i)=>i*step).map(value=>`<line x1="${g.left}" x2="${g.width-g.right}" y1="${y(value)}" y2="${y(value)}" stroke="${theme.grid}" stroke-dasharray="3 4"/><text x="${g.left-8}" y="${y(value)+4}" text-anchor="end" fill="${theme.axis}" font-size="${g.fontSize}">${ui.esc(axisCount(value))}</text>`).join("");
+      const bars=visible.map(point=>{
+        const x=g.x(point.month),left=x-barWidth/2,androidY=y(point.androidVolume),totalY=y(point.volume),iosHeight=androidY-totalY,androidHeight=bottom-androidY;
+        const androidPercent=Math.round(point.androidWeight),iosPercent=100-androidPercent;
+        const detail=options.detail(point),total=options.integer(point.volume),accessible=options.monthLabel(point.month)+" · "+total+" · "+detail.replace(/\n/g," · ");
+        const percent=(value,cy,color,segmentHeight)=>barWidth>=27&&segmentHeight>=17?`<text x="${x}" y="${cy+4}" font-size="${labelSize}" font-weight="700" text-anchor="middle" fill="${color}" pointer-events="none">${value}%</text>`:"";
+        return `<g class="chart-point annual-volume-point" tabindex="0" data-point="annual-volume" data-calendar-month="${ui.esc(point.month)}" data-label="${ui.esc(options.title)}" data-month="${ui.esc(options.monthLabel(point.month))}" data-value="${ui.esc(total)}" data-detail="${ui.esc(detail)}" aria-label="${ui.esc(accessible)}"><rect class="annual-volume-android" x="${left}" y="${androidY}" width="${barWidth}" height="${androidHeight}"/><rect class="annual-volume-ios" x="${left}" y="${totalY}" width="${barWidth}" height="${iosHeight}"/>${percent(androidPercent,(bottom+androidY)/2,"var(--color-primary-text-on-main)",androidHeight)}${percent(iosPercent,(totalY+androidY)/2,"var(--color-primary-bg-action-pressed)",iosHeight)}${g.slot>=32?`<text x="${x}" y="${totalY-6}" font-size="${labelSize}" font-weight="700" text-anchor="middle" fill="${theme.axis}" pointer-events="none">${ui.esc(g.slot>=54?total:options.compactInteger(point.volume))}</text>`:""}</g>`;
+      }).join("");
+      return `<svg viewBox="0 0 ${g.width} ${height}" role="img" aria-labelledby="annual-volume-svg-title"><title id="annual-volume-svg-title">${ui.esc(options.title)}</title>${g.bands(top,bottom,ui)}${grid}${bars}${g.labels(height,ui)}</svg>`;
     }
     function ratingBars(groups,options){
       const ui=window.MarketsUI,finite=window.MarketsDomain.finite;
@@ -220,6 +253,6 @@
       const axis=esc(translate("N.º de reseñas"));
       return legend+`<div class="review-gap-mobile review-block-count-mobile">${mobile}<div class="review-block-count-axis"><div class="review-gap-mobile-axis"><span>${integer(-high)}</span><span>0</span><span>${integer(high)}</span></div></div><p>${axis}</p></div><div class="review-gap-plot"><svg viewBox="0 0 ${width} ${bottom+48}" role="group" aria-label="${esc(ariaLabel)}"><rect class="gap-background" x="${left}" y="${top}" width="${plotWidth}" height="${bottom-top}"/>${ticks}${desktop}<text x="${(left+width-right)/2}" y="${bottom+40}" text-anchor="middle">${axis}</text></svg></div>`;
     }
-    window.MarketsCharts=Object.freeze({reviewBlockCounts,lineChart,ratingBars,monthlyVoice});
+    window.MarketsCharts=Object.freeze({reviewBlockCounts,lineChart,annualRatingVolumeChart,ratingBars,monthlyVoice});
   })();
 </script>

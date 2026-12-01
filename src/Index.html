@@ -186,11 +186,24 @@
           <div class="panel-body radar-filters">
             <div class="filter-field analytics-app"><label for="analytics-entity">Aplicación</label><select id="analytics-entity"><option value="BBVA Empresas">BBVA</option></select></div>
           </div>
-          <div class="panel-head"><h3 id="annual-rating-title">Evolución del rating</h3><span class="panel-meta">Escala 1–5</span></div>
-          <div class="annual-chart-layout">
-            <div id="annual-chart" class="chart-wrap"></div>
-            <aside id="annual-series" class="series-summary" aria-label="Entidades de seguimiento" tabindex="0"></aside>
-          </div>
+          <section id="annual-rating-charts" class="annual-rating-charts" aria-labelledby="annual-rating-title">
+            <div class="panel-head annual-rating-head"><div><h3 id="annual-rating-title">Evolución del rating</h3><span id="annual-rating-context">Rating de las valoraciones del mes frente al rating acumulado.</span></div>
+              <div id="annual-rating-control" class="annual-rating-control hidden"><label for="annual-rating-store">Market</label><select id="annual-rating-store" class="select-control" aria-label="Market"></select></div>
+            </div>
+            <div id="annual-rating-legend" class="annual-rating-legend hidden"><span><i></i>Rating medio de las valoraciones del mes</span><span class="accumulated"><i></i>Rating acumulado al cierre</span></div>
+            <div class="annual-chart-layout">
+              <div id="annual-chart" class="chart-wrap"></div>
+              <aside id="annual-series" class="series-summary" aria-label="Entidades de seguimiento" tabindex="0"></aside>
+            </div>
+            <section id="annual-volume-panel" class="annual-volume-panel hidden" aria-labelledby="annual-volume-title">
+              <div class="panel-head annual-volume-head"><div><h3 id="annual-volume-title">¿Qué peso tiene cada plataforma?</h3><span>Valoraciones del mes que entran en la media ponderada.</span></div><div id="annual-volume-latest" class="annual-volume-latest"></div></div>
+              <div id="annual-volume-chart" class="chart-wrap"></div>
+              <div class="annual-rating-legend annual-volume-legend"><span><i class="ios"></i>iOS</span><span><i class="android"></i>Android</span></div>
+              <p class="review-chart-note annual-rating-note">Las columnas muestran el volumen y el peso de cada plataforma. A mayor peso, mayor influencia en el rating ponderado.</p>
+            </section>
+            <p id="annual-rating-note" class="review-chart-note annual-rating-note hidden"></p>
+            <div id="annual-rating-status" class="review-chart-note annual-rating-status" role="status" aria-live="polite"></div>
+          </section>
           <div class="panel-head"><h3 id="annual-indicators-title">Indicadores del periodo</h3></div>
           <div id="review-annual" class="panel-body" aria-live="polite"></div>
         </section>

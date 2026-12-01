@@ -51,7 +51,8 @@ test("calendar gaps, missing bases, rounded rating, count resets and no growth n
     ...pair("huawei","Huawei","ES","2026-10","2026-11")];
   const h=D.monthlyNewReviewHistory(rows,[],scope,"2026-11",6);
   assert.deepEqual(plain(h.periods),["2026-06","2026-07","2026-08","2026-09","2026-10","2026-11"]);
-  assert.deepEqual(plain(h.blocks.map(b=>b.platform)),["iOS","Android"]);
+  assert.deepEqual(plain(h.blocks.map(b=>b.platform)),["iOS","Android","Huawei"]);
+  assert.equal(h.blocks[2].rows[0].cells.at(-1).available,true);
   assert.equal(h.blocks[1].rows[0].cells.at(-1).newReviews,20);
   assert.equal(h.blocks[1].rows[0].cells.at(-1).rating,null);
   const cells=h.blocks[0].rows[0].cells;
@@ -60,7 +61,7 @@ test("calendar gaps, missing bases, rounded rating, count resets and no growth n
   const html=render(rows,[],scope,"2026-11",h);
   assert.equal((html.match(/<table\b/g)||[]).length,1);
   assert.match(platformSection(html,"Huawei"),/Rating AppGallery/);
-  assert.doesNotMatch(platformSection(html,"Huawei"),/Rating medio de las valoraciones del mes|Valoraciones del mes/);
+  assert.match(platformSection(html,"Huawei"),/Rating medio de las valoraciones del mes/);
   assert.doesNotMatch(html,/N\/D|>—</);
   assert.match(platformSection(html,"Android"),/El redondeo del rating acumulado impide una estimación fiable/);
   const empty=D.monthlyNewReviewHistory(rows,[],{...scope,country:"TR"},"2026-11");
@@ -140,24 +141,28 @@ test("one aligned month header, omitted values, separate platform subtotal and l
   assert.doesNotMatch(html,/N\/D|>—</);
 });
 
-test("monthly models are reused on async review distribution refresh, and invalidated by filters, data and responsive window",()=>{
+test("monthly models are reused on async review distribution refresh and responsive window; only data and rating scope invalidate calculations",()=>{
   const app=fs.readFileSync(new URL("../src/App.html",import.meta.url),"utf8");
   const start=app.indexOf("    let monthlyVoiceCache,"),end=app.indexOf("    function renderMonthlyVoice(",start);
   const calls={matrix:0,history:0,published:0};
   const rows=pair("ios","iOS","ES","2026-10","2026-11");
-  const sandbox={state:{country:"ES",evolutionApp:"BBVA Empresas",trends:rows,snapshot:[],meta:{dataDate:"2026-11-30"}},mobileViewport:{matches:false},selection:()=>({country:sandbox.state.country,platform:"ALL"}),withPublishedRatings:rows=>{calls.published++;return rows},D:{monthlyRatingMatrix:(...args)=>{calls.matrix++;return D.monthlyRatingMatrix(...args)},monthlyNewReviewHistory:(...args)=>{calls.history++;return D.monthlyNewReviewHistory(...args)}}};
+  const sandbox={state:{country:"ES",evolutionApp:"BBVA Empresas",trends:rows,snapshot:[],meta:{dataDate:"2026-11-30"}},mobileViewport:{matches:false},selection:()=>({country:sandbox.state.country,platform:"ALL"}),withPublishedRatings:rows=>{calls.published++;return rows},D:{...D,monthlyRatingMatrix:(...args)=>{calls.matrix++;return D.monthlyRatingMatrix(...args)},monthlyNewReviewHistory:(...args)=>{calls.history++;return D.monthlyNewReviewHistory(...args)}}};
   vm.runInNewContext(app.slice(start,end),sandbox);
   const first=sandbox.monthlyVoiceModels("2026-11",rows);
   assert.equal(sandbox.monthlyVoiceModels("2026-11"),first);
   assert.deepEqual(calls,{matrix:1,history:1,published:0});
-  sandbox.mobileViewport.matches=true;assert.notEqual(sandbox.monthlyVoiceModels("2026-11"),first);
+  sandbox.mobileViewport.matches=true;const mobile=sandbox.monthlyVoiceModels("2026-11");assert.notEqual(mobile,first);
+  assert.equal(sandbox.monthlyVoiceModels("2026-11"),mobile);
+  assert.deepEqual(plain(mobile.matrix.periods),["2026-10","2026-11"]);
+  assert.deepEqual(calls,{matrix:1,history:1,published:0});
+  sandbox.mobileViewport.matches=false;assert.equal(sandbox.monthlyVoiceModels("2026-11"),first);
   sandbox.state.country="MX";sandbox.monthlyVoiceModels("2026-11");
   sandbox.state.trends=[...rows];sandbox.monthlyVoiceModels("2026-11");
   sandbox.state.snapshot=[];sandbox.monthlyVoiceModels("2026-11");
   sandbox.state.meta.dataDate="2026-12-01";sandbox.monthlyVoiceModels("2026-11");
   sandbox.state.evolutionApp="Otra";sandbox.monthlyVoiceModels("2026-11");
   sandbox.monthlyVoiceModels("2026-10");
-  assert.deepEqual(calls,{matrix:8,history:8,published:7});
+  assert.deepEqual(calls,{matrix:7,history:7,published:6});
 });
 
 

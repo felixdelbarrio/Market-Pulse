@@ -214,7 +214,7 @@ test('monthly audience and inference are applied and reset independently of annu
 });
 
 
-test('annual tooltips share one set of dismissal handlers across chart redraws', () => {
+test('annual and monthly tooltips share one set of dismissal handlers across chart redraws', () => {
   function surface() {
     const listeners = new Map();
     return {
@@ -243,8 +243,8 @@ test('annual tooltips share one set of dismissal handlers across chart redraws',
       observe(chart) { observed.push(chart); }
     }
   });
-  assert.deepEqual(observed, [rating]);
-  for (const chart of [rating]) {
+  assert.deepEqual(observed, [rating, nps]);
+  for (const chart of [rating, nps]) {
     for (const event of ['pointerleave', 'pointercancel', 'touchcancel', 'focusout']) {
       chart.emit('focusin', { target });
       assert.equal(visible, true);
