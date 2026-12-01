@@ -107,7 +107,7 @@ test("known count survives invalid rating precision; zero and counter resets sta
   assert.match(newVoiceRows(html),/>0<\/b>/);
   assert.doesNotMatch(newVoiceRows(html),/N\/D|>—<|Contador reducido/);
   const index=fs.readFileSync(new URL("../src/Index.html",import.meta.url),"utf8");
-  assert.match(index,/No todas las valoraciones incluyen una reseña:/);
+  assert.match(index,/Los chips son % de reseñas capturadas, no de valoraciones/);
   assert.match(index,/<h3 id="monthly-pulse-title">Voz nueva mes a mes<\/h3>/);
   assert.doesNotMatch(index,/id="new-review-impact"/);
 });
@@ -140,7 +140,7 @@ test("one aligned month header, omitted values, separate platform subtotal and l
   assert.doesNotMatch(html,/N\/D|>—</);
 });
 
-test("monthly models are reused on async NPS refresh, and invalidated by filters, data and responsive window",()=>{
+test("monthly models are reused on async review distribution refresh, and invalidated by filters, data and responsive window",()=>{
   const app=fs.readFileSync(new URL("../src/App.html",import.meta.url),"utf8");
   const start=app.indexOf("    let monthlyVoiceCache;"),end=app.indexOf("    function renderMonthlyVoice(",start);
   const calls={matrix:0,history:0,published:0};
@@ -263,18 +263,16 @@ test("monthly help contains the provisional-month note and explains the actual i
   const start=index.indexOf('<details class="monthly-voice-help">'),end=index.indexOf('</details>',start);
   assert.ok(start>=0&&end>start);
   const help=index.slice(start,end);
-  const temporal="Cada mes muestra la última observación disponible; el mes en curso es provisional. Las cifras no disponibles se omiten.";
-  const impact="Efecto vs. rating previo = nota estimada del mes − rating acumulado del mes anterior de la misma ficha. Ejemplo: 4,78 − 4,14 = +0,64 puntos. Un efecto positivo indica que las nuevas valoraciones superan la nota previa; uno negativo, que quedan por debajo. Si es cero, coinciden. No es la variación del rating acumulado.";
-  const total="La voz nueva solo incluye fichas independientes. En el total calculable, la nota estimada y el efecto se ponderan por el número de nuevas valoraciones de cada ficha con estimación válida.";
-  const chips="Los chips comparan cada rating o nota estimada con la misma métrica del mes anterior visible.";
-  for(const copy of [temporal,impact,total,chips]){
+  const copies=["Cierre mensual: último dato disponible. El mes en curso es provisional; una celda vacía significa sin dato.", "Rating medio: pesos del catálogo; si no hay, volumen; si tampoco hay volumen, media simple. Chips de rating y nota: cambio vs. mes anterior visible.", "Valoraciones del mes: aumento neto del contador. Nota estimada: rating y volumen de dos cierres consecutivos. Los totales ponderan nota y efecto por el volumen de las fichas independientes calculables.", "Efecto = nota estimada del mes − rating anterior de la misma ficha (4,78 − 4,14 = +0,64). Positivo: las nuevas valoraciones superan la nota previa. No es el cambio del rating acumulado.", "Reseñas: promotores (5 estrellas), neutros (4), detractores (1–3). Los chips son % de reseñas capturadas, no de valoraciones. Se aplican Comentarios e Inferir datos; con No se excluyen las geografías inferidas o validadas."];
+  for(const copy of copies){
     assert.ok(help.includes(`<span>${copy}</span>`));
     assert.equal(index.split(copy).length,2,"Help copy occurs exactly once");
   }
+  assert.equal((help.match(/<span>/g)||[]).length,5);
   assert.match(index.slice(index.indexOf('<div class="monthly-matrix-note">'),start),/id="monthly-shared-note"/);
   const translations=app.slice(app.indexOf('    const interfaceCopy='),app.indexOf('    };',app.indexOf('    const interfaceCopy='))+6);
   const sandbox={};vm.runInNewContext(translations+'\nglobalThis.copy=interfaceCopy;',sandbox);
-  for(const copy of [temporal,impact,total,chips]){
+  for(const copy of copies){
     assert.equal(sandbox.copy[copy].length,2);
     assert.ok(sandbox.copy[copy].every(Boolean));
   }
@@ -287,4 +285,48 @@ test("monthly help contains the provisional-month note and explains the actual i
   assert.equal(actual.rating.toFixed(2),"4.78");
   assert.equal(actual.impact.toFixed(2),"0.64");
   assert.notEqual(actual.impact.toFixed(2),(actual.currentRating-actual.previousRating).toFixed(2));
+});
+
+test('captured review distribution follows effect, keeps zero segments, and exports identical numbers for the same visible months',async()=>{
+  const selected={...scope,country:'ES'};
+  const rows=[...pair('ios','iOS','ES','2026-10','2026-11'),
+    ...pair('shared','Android','ES','2026-10','2026-11',{volumeScope:'SHARED_LISTING'}),
+    close('h','Huawei','ES','2026-11',5,1)];
+  const points=[{month:'2026-11',country:'ES',platform:'iOS',promoters:3,neutral:2,detractors:2,total:7,percentages:[43,29,29]},
+    {month:'2026-10',country:'ES',platform:'Android',promoters:0,neutral:0,detractors:2,total:2,percentages:[0,0,100]},
+    {month:'2026-11',country:'ES',platform:'Huawei',promoters:0,neutral:0,detractors:0,total:0,percentages:[]},
+    {month:'2026-12',country:'ES',platform:'iOS',promoters:1,neutral:0,detractors:0,total:1,percentages:[100,0,0]}];
+  const matrix=D.monthlyRatingMatrix(rows,[],selected,'2026-11',6),history=D.monthlyNewReviewHistory(rows,[],selected,'2026-11',6),exportRows=[];
+  const html=C.monthlyVoice(matrix,history,{...options,showScopes:false,reviewMix:points,exportRows});
+  const ios=platformSection(html,'iOS'),android=platformSection(html,'Android');
+  assert.ok(ios.indexOf('data-metric="new-effect"')<ios.indexOf('data-metric="mix-base"'));
+  assert.match(ios,/data-metric="mix-promoters"[\s\S]*?<b>3<\/b><small class="monthly-voice-share">43 %<\/small>/);
+  assert.match(ios,/data-metric="mix-detractors"[\s\S]*?<b>2<\/b><small class="monthly-voice-share">29 %<\/small>/);
+  assert.doesNotMatch(ios.match(/<tr[^>]*data-metric="mix-neutral"[\s\S]*?<\/tr>/)[0],/monthly-voice-share/);
+  assert.match(android,/data-metric="mix-promoters"[\s\S]*?<b>0<\/b><small class="monthly-voice-share">0 %<\/small>/);
+  assert.doesNotMatch(android,/data-metric="store-count"|data-metric="new-count"/);
+  assert.doesNotMatch(platformSection(html,'Huawei'),/data-metric="mix-/);
+  assert.doesNotMatch(html,/2026-12|N\/D/);
+  const metric=(platform,name)=>exportRows.find(row=>row[1]===platform&&row[3]===name);
+  assert.deepEqual(plain(metric('iOS','Reseñas capturadas').slice(5)),[null,7]);
+  assert.deepEqual(plain(metric('iOS','Promotores').slice(5)),[null,3]);
+  assert.deepEqual(plain(metric('iOS','Promotores · % de reseñas').slice(4)),['%',null,43]);
+  assert.deepEqual(plain(metric('iOS','Neutros').slice(5)),[null,2]);
+  assert.deepEqual(plain(metric('iOS','Detractores · % de reseñas').slice(5)),[null,29]);
+  assert.deepEqual(plain(metric('Android','Promotores').slice(5)),[0,null]);
+  assert.equal(metric('Android','Valoraciones acumuladas'),undefined);
+  assert.equal(metric('iOS','Neutros · % de reseñas'),undefined);
+  assert.equal(metric('Huawei','Reseñas capturadas'),undefined);
+  assert.ok(exportRows.every(row=>row.length===matrix.periods.length+5));
+  // Test actual OOXML writer, including blank cells, numeric zero and share.
+  const workbook={window:{},Blob,TextEncoder};vm.runInNewContext(clientScript(fs.readFileSync(new URL('../src/Workbook.html',import.meta.url),'utf8')),workbook);
+  const sheet={name:'Voz nueva mes a mes',filters:[['Inferir datos','No']],header:['Geografía','Plataforma','Ámbito','Indicador','Unidad',...matrix.periods],rows:exportRows};
+  const bytes=Buffer.from(await workbook.window.MarketsWorkbook.build([sheet]).arrayBuffer()),entries=new Map();
+  for(let offset=0;bytes.readUInt32LE(offset)===0x04034b50;){const length=bytes.readUInt32LE(offset+18),nameLength=bytes.readUInt16LE(offset+26),start=offset+30+nameLength;entries.set(bytes.toString('utf8',offset+30,start),bytes.toString('utf8',start,start+length));offset=start+length;}
+  const xml=entries.get('xl/worksheets/sheet1.xml'),numRow=entry=>exportRows.indexOf(entry)+4;
+  assert.match(entries.get('xl/workbook.xml'),/Voz nueva mes a mes/);
+  assert.match(xml,/Inferir datos/);
+  const n=numRow(metric('iOS','Promotores · % de reseñas'));
+  assert.match(xml,new RegExp(`<c r="G${n}"><v>43<\\/v><\\/c>`));assert.doesNotMatch(xml,new RegExp(`r="F${n}"`));
+  assert.match(xml,new RegExp(`<c r="F${numRow(metric('Android','Promotores'))}"><v>0<\\/v><\\/c>`));
 });

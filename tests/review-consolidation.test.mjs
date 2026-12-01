@@ -38,7 +38,7 @@ test('review lease survives failure, expires, and an old owner cannot release a 
 });
 
 function browser(){
-  const app=clientScript(source('App.html')),cacheCode=app.slice(app.indexOf('    const reviewRequests='),app.indexOf('    function trackReady(')),retryCode=app.slice(app.indexOf('    const reviewRetryBudgets='),app.indexOf('    function renderReviewBalance('));
+  const app=clientScript(source('App.html')),cacheCode=app.slice(app.indexOf('    const reviewRequests='),app.indexOf('    function trackReady(')),retryCode=app.slice(app.indexOf('    const reviewRetryBudgets='),app.indexOf('    function appendReviewCohort('));
   let now=0,id=0;const calls=[],timers=new Map(),math=Object.create(Math);math.random=()=>0;
   const sandbox={Date:class extends Date{static now(){return now}},Math:math,state:{view:'analytics'},trackUsage(){},activeRpc:0,document:{visibilityState:'visible'},window:{setTimeout:(fn,ms)=>{timers.set(++id,{fn,due:now+ms});return id},clearTimeout:key=>timers.delete(key)},callServer:(method,scope,prefetch)=>new Promise((resolve,reject)=>calls.push({method,scope,prefetch,resolve,reject}))};
   vm.runInNewContext(cacheCode+retryCode+'\nglobalThis.ui={fetch:fetchReviewData,watch:watchReviewFreshness,has:hasReviewResponse,hasFresh:hasFreshReviewResponse,cancel:cancelReviewRetries};',sandbox);

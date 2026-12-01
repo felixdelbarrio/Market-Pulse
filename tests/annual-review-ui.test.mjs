@@ -20,13 +20,12 @@ function fixture(enabled,manualRatings=false){
     fetchTrends=trendRpc; cachedTrendRows=()=>[]; withPublishedRatings=rows=>rows;
     reviewDates=()=>({end:'2026-11-25'});
     renderAnnualChart=(scope,dates,app)=>ratings.push({scope,app});
-    loadAnnualNps=(scope)=>nps.push(scope);
     renderAnnualReviews=(target,data,scope)=>{target.innerHTML='Indicadores '+data.annual.total; indicators.push({scope,data,entity:analyticsEntity}); exportSheets.analytics.set('Indicadores del periodo',data.annual);exportSheets.analytics.set('Reseñas más útiles',data.annual.topHelpful);};
     renderReviewMatrix=(target,data,scope)=>{target.innerHTML='Mapa '+scope.segment;matrix.push({scope,data});exportSheets.analytics.set('Mapa de calor',scope.segment);};
     renderReviewRetry=(target,error,retry,context)=>{target.innerHTML='Pendiente';retries.push({id:target.id,error,retry,context});};
     appendReviewFreshness=()=>{};
     radarFilters.analytics={render(){}}; annualAppControl={refresh(){},enable(){}};
-    state.view='analytics'; reviewNpsEnabled=enabled; analyticsSelection={country:'ES',year:'2026',audience:'BEI',inferGeography:'NO'};
+    state.view='analytics'; analyticsSelection={country:'ES',year:'2026',audience:'BEI',inferGeography:'NO'};
     globalThis.ui={load:loadAnalytics, sentiment:value=>{heatmapSegment=value;return loadAnalytics(false,true)},entity:value=>{analyticsEntity=value;return loadAnalytics(true)},scope:value=>{analyticsSelection=value;analyticsEntity=defaultAnalyticsEntity;return loadAnalytics()},sheets:exportSheets.analytics,busy:()=>[analyticsLoading,heatmapLoading],request:()=>annualIndicatorsRequest(annualScope())};
   })();`);
   vm.runInContext(script,context);
@@ -53,7 +52,7 @@ test('heatmap pending or out-of-order response cannot invalidate the independent
   assert.equal(f.ui.sheets.get('Mapa de calor'),'PROMOTER');
   assert.equal(f.ui.sheets.get('Reseñas más útiles'),useful);
   const neutral=f.ui.sentiment('NEUTRAL');f.calls[4].resolve(pending());await neutral;
-  assert.equal(f.node('review-annual').innerHTML,'Indicadores 9');assert.equal(f.ui.sheets.get('Reseñas más útiles'),useful);assert.equal(f.ratings.length,1);assert.equal(f.nps.length,0);
+  assert.equal(f.node('review-annual').innerHTML,'Indicadores 9');assert.equal(f.ui.sheets.get('Reseñas más útiles'),useful);assert.equal(f.ratings.length,1);
 });
 
 test('annual indicators retain geography, year, audience, inference and entity; each panel rejects superseded responses',async()=>{
@@ -70,7 +69,7 @@ test('annual indicators retain geography, year, audience, inference and entity; 
   assert.equal(f.ui.sheets.get('Mapa de calor'),'NEUTRAL');assert.equal(f.ui.sheets.get('Indicadores del periodo').total,15);
 });
 
-test('OFF count chart diverges around one shared zero in desktop and mobile; source values are unchanged',()=>{
+test('count chart diverges around one shared zero in desktop and mobile; source values are unchanged',()=>{
   const window={MarketsUI:{esc:value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')}};
   vm.runInNewContext(clientScript(read('Charts')),{window});
   const rows=[{label:'Pagos <seguros>',total:10,promoters:6,detractors:3,neutral:1},{label:'Generalista',total:4,promoters:0,detractors:4,neutral:0},{label:'Otros',total:1,promoters:0,detractors:0,neutral:1}];

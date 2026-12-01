@@ -1,6 +1,6 @@
 /** Web app de lectura para el dashboard de ratings. */
 var MARKETS_WEB = Object.freeze({
-  version: '2026.12.01.103',
+  version: '2026.12.01.104',
   // Solo debe cambiar si cambia el formato serializado. Un cambio visual no
   // puede obligar al primer usuario a reconstruir la cache desde Sheets.
   cacheSchemaVersion: '2026.10.21.41',
@@ -75,8 +75,6 @@ function getMarketsDashboardBootstrap() {
   data.meta.webVersion = MARKETS_WEB.version;
   data.userContext = userContext;
   data.reviewSegments = MARKETS_DEFAULT_REVIEW_SEGMENTS;
-  // Operational flag is not persisted in the shared bootstrap cache.
-  data.reviewNpsEnabled = readMarketsReviewNpsEnabled_(openMarketsSpreadsheet_());
   data.timing = { source, durationMs: Date.now() - started };
   return data;
 }

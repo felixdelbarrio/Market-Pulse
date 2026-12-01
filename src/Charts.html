@@ -47,15 +47,29 @@
       const rating=(value,delta,detail="")=>`<div class="monthly-rating"${detail?` title="${ui.esc(detail)}"`:""}><strong>${ui.esc(options.format(value,2))}</strong>${finite(delta)&&Math.abs(delta)>=.005?`<em class="${tone(delta)}" title="${label("Variación frente al mes anterior")}">${ui.esc(options.signed(delta))}</em>`:""}</div>`;
       // A metric is labelled once, in its row header. Preserve empty cells for
       // calendar alignment, but suppress a row when no month has that metric.
-      const metricRow=(cells,name,key,kind,available,render)=>{
+      let exportContext=[];
+      const exportMetric=(name,unit,values)=>{
+        if(options.exportRows&&values.some(value=>value!==null&&value!==undefined&&value!==""))options.exportRows.push([...exportContext,name,unit,...values]);
+      };
+      const metricRow=(cells,name,key,kind,available,render,getValue,unit="Puntos",getDelta=null,method=null,share=null)=>{
         if(!cells.some(available))return "";
+        if(options.exportRows){
+          const values=months.map((month,index)=>available(cells[index])?getValue(cells[index]):null);
+          exportMetric(name,unit,values);
+          if(method)exportMetric("Método de cálculo","",months.map((month,index)=>available(cells[index])?method(cells[index]):null));
+          if(getDelta)exportMetric(name+" · Variación mensual","Puntos",months.map((month,index)=>{
+            if(!available(cells[index]))return null;
+            const delta=getDelta(cells[index],consecutive[index]?cells[index-1]:null);
+            return finite(delta)&&Math.abs(delta)>=.005?delta:null;
+          }));
+          if(share)exportMetric(name+" · % de reseñas","%",months.map((month,index)=>available(cells[index])?share(cells[index]):null));
+        }
         return `<tr class="${kind}" data-metric="${key}"><th scope="row" class="monthly-voice-label">${label(name)}</th>${months.map((month,index)=>`<td class="${index===months.length-1?"latest":""}"${available(cells[index])?"":` aria-label="${label("Sin dato")}"`}>${available(cells[index])?render(cells[index],consecutive[index]?cells[index-1]:null):""}</td>`).join("")}</tr>`;
       };
       const section=(title,detail="",kind="monthly-voice-scope",platform="")=>{
         const icon=platform&&window.MarketPlatformIcons?.[platform];
         return `<tr class="${kind}"><th${platform?' scope="rowgroup"':''} colspan="${months.length+1}"><div class="monthly-voice-band">${icon?`<img class="platform-logo" src="${ui.esc(icon)}" alt="">`:""}<strong>${ui.esc(title)}</strong>${detail?`<small>${ui.esc(detail)}</small>`:""}</div></th></tr>`;
       };
-      const showNps=options.reviewNpsEnabled!==false&&options.npsReady;
       const ratingMethodLabel=method=>method==="CATALOG"?"Ponderado por pesos del catálogo":method==="VOLUME"?"Ponderado por volumen de valoraciones":method==="SIMPLE"?"Media simple":"";
       const consolidatedLabel=cells=>{
         const valid=cells.filter(cell=>finite(cell?.rating));
@@ -64,22 +78,43 @@
         return "Rating medio";
       };
       const ratingChange=(current,previous)=>finite(current?.rating)&&finite(previous?.rating)?current.rating-previous.rating:null;
-      const consolidatedRows=cells=>metricRow(cells,consolidatedLabel(cells),"consolidated","monthly-voice-summary",cell=>finite(cell?.rating),cell=>rating(cell.rating,cell.delta,translate(ratingMethodLabel(cell.ratingMethod))))+
-        (showNps?metricRow(cells,"NPS de reseñas","nps","monthly-voice-nps",cell=>finite(cell?.nps),cell=>`<div class="monthly-nps"${cell.npsSample?` title="${ui.esc(cell.npsSample)}"`:""}><strong>${ui.esc(options.format(cell.nps,1))} pp</strong>${finite(cell.npsDelta)&&Math.abs(cell.npsDelta)>=.05?`<em class="${cell.npsDelta>0?"delta-up":"delta-down"}" title="${label("Variación frente al mes anterior")}">${ui.esc(options.signed(cell.npsDelta,1))} pp</em>`:""}</div>`):"");
+      const consolidatedRows=cells=>metricRow(cells,consolidatedLabel(cells),"consolidated","monthly-voice-summary",cell=>finite(cell?.rating),cell=>rating(cell.rating,cell.delta,translate(ratingMethodLabel(cell.ratingMethod))),cell=>cell.rating,"Puntos",cell=>cell.delta,cell=>ratingMethodLabel(cell.ratingMethod));
       const storeHasCount=item=>!item?.unavailable&&finite(item?.value);
       const storeHasData=item=>finite(item?.rating)||storeHasCount(item);
       const storeRatingLabels={iOS:"Rating Apple Store",Android:"Rating Google Play",Huawei:"Rating AppGallery"};
-      const storeRows=(cells,platform)=>metricRow(cells,storeRatingLabels[platform]||"Rating acumulado","store-rating","monthly-voice-store",item=>finite(item?.rating),(item,previous)=>rating(item.rating,ratingChange(item,previous)))+
-        metricRow(cells,"Valoraciones acumuladas","store-count","monthly-voice-store",storeHasCount,item=>valueText(options.compactInteger(item.value),`${config.storeLabels[item.platform]||item.platform} · ${translate("Valoraciones acumuladas")}: ${options.integer(item.value)}`));
+      const storeRows=(cells,platform)=>metricRow(cells,storeRatingLabels[platform]||"Rating acumulado","store-rating","monthly-voice-store",item=>finite(item?.rating),(item,previous)=>rating(item.rating,ratingChange(item,previous)),item=>item.rating,"Puntos",ratingChange)+
+        metricRow(cells,"Valoraciones acumuladas","store-count","monthly-voice-store",storeHasCount,item=>valueText(options.compactInteger(item.value),`${config.storeLabels[item.platform]||item.platform} · ${translate("Valoraciones acumuladas")}: ${options.integer(item.value)}`),item=>item.value,"Valoraciones");
       const voiceHasData=(row,total=false)=>finite(row?.rating)||(!total&&finite(row?.newReviews));
       const confidence=row=>row.confidence==="HIGH"?"Estimación estable":row.confidence==="MEDIUM"?"Estimación orientativa":row.confidence==="INDICATIVE"?"Estimación sensible al redondeo":"";
       const reason=row=>row.reason==="ROUNDING"?"El redondeo del rating acumulado impide una estimación fiable":row.reason==="COUNT_DECREASE"?"El contador acumulado ha disminuido":row.reason==="NO_NEW_REVIEWS"?"Sin incremento de valoraciones en el mes":"Falta uno de los dos cierres comparables";
+      // Each market/month is a captured-review sample, never the total store-rating counter.
+      const mixByMarket=new Map();
+      for(const point of options.reviewMix||[]){
+        if(!months.includes(point.month)||!Number.isSafeInteger(point.total)||point.total<=0||
+          ![point.promoters,point.neutral,point.detractors].every(n=>Number.isSafeInteger(n)&&n>=0)||
+          point.promoters+point.neutral+point.detractors!==point.total||!Array.isArray(point.percentages)||point.percentages.length!==3||
+          !point.percentages.every((n,i)=>n===Math.round(100*[point.promoters,point.neutral,point.detractors][i]/point.total)))continue;
+        const key=JSON.stringify([point.platform,point.country]);
+        if(!mixByMarket.has(key))mixByMarket.set(key,new Map());
+        mixByMarket.get(key).set(point.month,point);
+      }
+      const mixCellsFor=(platform,country)=>months.map(month=>mixByMarket.get(JSON.stringify([platform,country]))?.get(month));
+      const mixHasData=point=>Boolean(point?.total>0);
+      const mixRows=cells=>{
+        const base=metricRow(cells,"Reseñas capturadas","mix-base","monthly-voice-mix",mixHasData,point=>valueText(options.integer(point.total),translate("Base de la distribución de sentimiento")),point=>point.total,"Reseñas");
+        const kinds=[["Promotores","promoters",0],["Neutros","neutral",1],["Detractores","detractors",2]];
+        return base+kinds.map(([name,key,index])=>metricRow(cells,name,"mix-"+key,"monthly-voice-mix monthly-voice-sentiment",mixHasData,point=>{
+          const count=options.integer(point[key]), percent=options.integer(point.percentages[index])+" %";
+          const detail=translate("{count} de {total} reseñas capturadas · {percent}",{count,total:options.integer(point.total),percent});
+          return `<span class="monthly-voice-mix-value" title="${ui.esc(detail)}" aria-label="${ui.esc(detail)}"><b>${ui.esc(count)}</b>${key!=="neutral"?`<small class="monthly-voice-share">${ui.esc(percent)}</small>`:""}</span>`;
+        },point=>point[key],"Reseñas",null,null,key!=="neutral"?point=>point.percentages[index]:null)).join("");
+      };
       const voiceRows=(cells,total=false)=>{
         const kind=total?"monthly-voice-total":"monthly-voice-new";
         const visible=row=>voiceHasData(row,total);
-        return metricRow(cells,"Valoraciones del mes","new-count",kind,row=>visible(row)&&finite(row.newReviews),row=>valueText(options.integer(row.newReviews),translate(total?"Valoraciones de las fichas calculables":monthlyVoiceVolumeDetail(row))+(!finite(row.rating)?" · "+translate(reason(row)):"")))+
-          metricRow(cells,"Nota estimada del mes","new-rating",kind,row=>finite(row?.rating),(row,previous)=>rating(row.rating,ratingChange(row,previous),translate(total?"Total calculable":confidence(row))))+
-          metricRow(cells,"Efecto vs. rating previo","new-effect",kind,row=>visible(row)&&finite(row.impact),row=>valueText(options.signed(row.impact),translate(total?"Media ponderada del efecto de las fichas calculables.":"Diferencia entre la nota del mes y el rating previo de la misma ficha."),tone(row.impact)));
+        return metricRow(cells,"Valoraciones del mes","new-count",kind,row=>visible(row)&&finite(row.newReviews),row=>valueText(options.integer(row.newReviews),translate(total?"Valoraciones de las fichas calculables":monthlyVoiceVolumeDetail(row))+(!finite(row.rating)?" · "+translate(reason(row)):"")),row=>row.newReviews,"Valoraciones")+
+          metricRow(cells,"Nota estimada del mes","new-rating",kind,row=>finite(row?.rating),(row,previous)=>rating(row.rating,ratingChange(row,previous),translate(total?"Total calculable":confidence(row))),row=>row.rating,"Puntos",ratingChange)+
+          metricRow(cells,"Efecto vs. rating previo","new-effect",kind,row=>visible(row)&&finite(row.impact),row=>valueText(options.signed(row.impact),translate(total?"Media ponderada del efecto de las fichas calculables.":"Diferencia entre la nota del mes y el rating previo de la misma ficha."),tone(row.impact)),row=>row.impact);
       };
       // Both domain models share a calendar window. Join by month (not position).
       const align=(cells,periods)=>{
@@ -87,11 +122,11 @@
         return months.map(month=>byMonth.get(month));
       };
       const rows=matrix.rows||[],blocks=history?.blocks||[],body=[];
-      const summary=rows.map(row=>({row,content:consolidatedRows(align(row.cells,matrix.periods))})).filter(item=>item.content);
+      const summary=rows.map(row=>{exportContext=[row.countryCode,"Todas","Rating medio"];return {row,content:consolidatedRows(align(row.cells,matrix.periods))};}).filter(item=>item.content);
       if(summary.length)body.push(`<tbody>${summary.map(({row,content})=>`${options.showScopes?section(scopeName(row.countryCode,row.country)):""}${content}`).join("")}</tbody>`);
       // A platform subtotal only represents independent calculable listings.
       // Keep it separate from country-level cumulative store ratings.
-      const presentPlatforms=new Set([...(matrix.platforms||[]),...blocks.map(block=>block.platform)]);
+      const presentPlatforms=new Set([...(matrix.platforms||[]),...blocks.map(block=>block.platform),...(options.reviewMix||[]).map(point=>point.platform)]);
       const preferredPlatforms=["iOS","Android","Huawei"];
       const platformOrder=[...preferredPlatforms.filter(platform=>presentPlatforms.has(platform)),...[...presentPlatforms].filter(platform=>!preferredPlatforms.includes(platform))];
       for(const platform of platformOrder){
@@ -102,22 +137,36 @@
         }
         const byCountry=new Map(rows.map(row=>[row.countryCode,{country:row.country,cells:align(row.cells,matrix.periods).map(cell=>cell?.platforms?.find(item=>item.platform===platform))}]));
         for(const [code,listings] of listingsByCountry)if(!byCountry.has(code))byCountry.set(code,{country:listings[0].country,cells:[]});
+        for(const key of mixByMarket.keys()){
+          const [store,code]=JSON.parse(key);
+          if(store===platform&&!byCountry.has(code))byCountry.set(code,{country:scopeName(code,config.countries?.[code]||code),cells:[]});
+        }
         let content="";
         const total=block?.total?align(block.total,history.periods):[];
-        if(total.some(row=>voiceHasData(row,true)))content+=section(translate("Total calculable"),translate("Fichas independientes"),"monthly-voice-scope monthly-voice-total-heading")+voiceRows(total,true);
+        if(total.some(row=>voiceHasData(row,true))){
+          exportContext=["ALL",platform,"Total calculable"];
+          content+=section(translate("Total calculable"),translate("Fichas independientes"),"monthly-voice-scope monthly-voice-total-heading")+voiceRows(total,true);
+        }
         const countries=[...byCountry.keys()].sort((a,b)=>String(byCountry.get(a).country||a).localeCompare(String(byCountry.get(b).country||b),"es"));
         for(const code of countries){
           const group=byCountry.get(code),listings=(listingsByCountry.get(code)||[]).map(listing=>({...listing,cells:align(listing.cells,history.periods)})).filter(listing=>listing.cells.some(row=>voiceHasData(row)));
-          const hasStore=group.cells.some(storeHasData);
-          if(!hasStore&&!listings.length)continue;
+          const hasStore=group.cells.some(storeHasData), mixCells=mixCellsFor(platform,code);
+          if(!hasStore&&!listings.length&&!mixCells.some(mixHasData))continue;
           if(options.showScopes)content+=section(scopeName(code,group.country));
+          exportContext=[code,platform,"Tienda"];
           if(hasStore)content+=storeRows(group.cells,platform);
+          // Multiple independent listings have separate rating deltas but one
+          // captured-review distribution at market/country/entity level.
           for(const listing of listings){
             // One listing needs no second heading; retain identity only when
             // multiple independent listings share this country/platform.
             if(listings.length>1)content+=section(listing.appKey,"","monthly-voice-scope monthly-voice-listing");
+            exportContext=[code,platform,listing.appKey];
             content+=voiceRows(listing.cells);
           }
+          // One distribution per country/platform, after all rating and effect rows.
+          exportContext=[code,platform,"Reseñas capturadas"];
+          content+=mixRows(mixCells);
         }
         if(content)body.push(`<tbody data-platform="${ui.esc(platform)}">${section(platform,"","monthly-voice-section",platform)}${content}</tbody>`);
       }
@@ -125,83 +174,6 @@
       return `<div class="monthly-matrix-scroll"><table class="monthly-matrix monthly-voice-matrix"><caption>${label("Voz nueva mes a mes")}</caption><colgroup><col class="monthly-voice-label-col">${months.map(()=>"<col>").join("")}</colgroup><thead><tr><th scope="col" class="monthly-voice-label monthly-voice-corner"><span>${label("Indicador")}</span><small>${label("Notas sobre 5")}</small></th>${header}</tr></thead>${body.join("")}</table></div>`;
     }
     // Geometry, interaction targets and classes from News Radar's trend-chart.js.
-    function reviewBalance(months,series,options){
-      const {esc}=window.MarketsUI, {monthLabel,fmt,width:availableWidth}=options;
-      const width=Math.max(170,Math.min(900,availableWidth||900)), height=width<320?208:260;
-      const left=width<320?34:42,right=width<320?12:20,top=24,bottom=42;
-      const x=i=>left+(months.length===1?.5:i/(months.length-1))*(width-left-right);
-      const y=value=>top+(100-value)/200*(height-top-bottom);
-      const ticks=[-100,-50,0,50,100].map(value=>`<line x1="${left}" x2="${width-right}" y1="${y(value)}" y2="${y(value)}" class="chart-grid"/><text x="${left-12}" y="${y(value)+4}" text-anchor="end">${value}</text>`).join("");
-      const labels=[...new Set([0,Math.floor((months.length-1)/2),months.length-1])].map(i=>
-        `<text x="${x(i)}" y="${height-12}" text-anchor="${i===0?"start":i===months.length-1?"end":"middle"}">${esc(monthLabel(months[i]))}</text>`).join("");
-      const lines=series.map(({entity,values})=>{
-        let segment=null;
-        const points=[], paths=[];
-        values.forEach((value,i)=>{
-          if(!Number.isFinite(value)){segment=null;return}
-          const px=x(i), py=y(value);
-          if(!segment){segment=[];paths.push(segment)}
-          segment.push([px,py]);
-          const period=monthLabel(months[i]), label=fmt(value,1)+" pp";
-          points.push(`<circle class="chart-point" tabindex="0" aria-label="${esc(entity+" · "+period+" · "+label)}" data-point="${i}" data-label="${esc(entity)}" data-month="${esc(period)}" data-value="${esc(label)}" cx="${px}" cy="${py}" r="4" fill="${reviewSeriesColor(entity)}"/>`);
-        });
-        const path=group=>group.map(([px,py],i)=>`${i?"L":"M"}${px.toFixed(1)},${py.toFixed(1)}`).join(" ");
-        const areas=options.shade!==false&&series.length===1?paths.filter(group=>group.length>1).map(group=>
-          `<path class="chart-area" d="${path(group)} L${group.at(-1)[0]},${y(0)} L${group[0][0]},${y(0)} Z"/>`).join(""):"";
-        return `<g>${areas}<path d="${paths.map(path).join(" ")}" stroke="${reviewSeriesColor(entity)}" class="chart-line"/>${points.join("")}</g>`;
-      }).join("");
-      return `<svg viewBox="0 0 ${width} ${height}" role="group" aria-label="NPS mensual de reseñas por entidad, de menos cien a cien puntos porcentuales">${ticks}${labels}${lines}</svg>`;
-    }
-    function closestReviewPoint(series,x,y,threshold=12){
-      let best=null, distance=threshold**2;
-      for(const points of series){
-        for(let i=0;i<points.length;i++){
-          const point=points[i], previous=points[i-1];
-          let candidate=point, dx=x-point.x, dy=y-point.y;
-          if(previous?.index===point.index-1){
-            const sx=previous.x-point.x, sy=previous.y-point.y, length=sx*sx+sy*sy;
-            if(length){
-              const fraction=Math.max(0,Math.min(1,(dx*sx+dy*sy)/length));
-              dx-=fraction*sx;dy-=fraction*sy;
-              if(fraction>=.5)candidate=previous;
-            }
-          }
-          const squared=dx*dx+dy*dy;
-          if(squared<distance){best=candidate;distance=squared}
-        }
-      }
-      return best;
-    }
-    function reviewSeriesColor(entity){
-      let hash=0;
-      for(const char of entity)hash=(Math.imul(31,hash)+char.codePointAt(0))>>>0;
-      return `var(--chart-series-${entity==="BBVA Empresas"?1:2+hash%5})`;
-    }
-    function reviewBalanceLegend(rows,integer){
-      const {esc}=window.MarketsUI, max=Math.max(1,...rows.map(row=>row.total));
-      return `<p class="eyebrow">ENTIDADES DE SEGUIMIENTO</p><div class="geo-entities">${rows.map(({entity,total})=>
-        `<div class="geo-row"><span class="identity-label"><i aria-hidden="true" style="background:${reviewSeriesColor(entity)}"></i>${esc(entity)}</span><span class="geo-count">${integer(total)}</span><span class="geo-track" aria-hidden="true"><span style="width:${100*total/max}%;background:${reviewSeriesColor(entity)}"></span></span></div>`
-      ).join("")}</div>`;
-    }
-    function reviewGaps(rows,fmt,translate){
-      if(!rows.some(row=>row.gap!==null))return "";
-      const {esc}=window.MarketsUI, width=960,left=260,right=20,top=16,step=28,height=top+step*rows.length+55;
-      const min=Math.min(0,...rows.map(row=>row.gap)), max=Math.max(0,...rows.map(row=>row.gap));
-      const interval=[5,10,20,40,50,100].find(value=>value>=Math.max(5,(max-min)/8))||100;
-      const low=Math.min(-interval,Math.floor(min/interval)*interval), high=Math.max(interval,Math.ceil(max/interval)*interval);
-      const x=value=>left+(value-low)/(high-low)*(width-left-right), zero=x(0), bottom=top+step*rows.length;
-      const grid=Array.from({length:1+Math.round((high-low)/interval)},(_,i)=>{
-        const value=low+i*interval, px=x(value);
-        return `<path class="${value===0?"gap-zero":"gap-grid"}" d="M${px} ${top}V${bottom}"/><text x="${px}" y="${bottom+20}" text-anchor="middle">${value}</text>`;
-      }).join("");
-      const bars=rows.map((row,i)=>{
-        const y=top+i*step, end=x(row.gap);
-        return `<path class="gap-grid" d="M${left} ${y+step/2}H${width-right}"/><text x="${left-8}" y="${y+step/2+4}" text-anchor="end">${esc(row.label)}</text><rect class="${row.gap<0?"gap-negative":"gap-positive"}" x="${Math.min(zero,end)}" y="${y+4}" width="${Math.abs(end-zero)}" height="${step-8}"><title>${esc(row.label)}: ${fmt(row.gap,1)} pp</title></rect>`;
-      }).join("");
-      const mobileX=value=>20+(value-low)/(high-low)*280;
-      const mobile=rows.map(row=>`<div class="review-gap-mobile-row"><strong>${esc(row.label)}</strong><span>${row.gap===null?"N/D":fmt(row.gap,1)+" pp"}</span><svg viewBox="0 0 320 28" role="img" aria-label="${esc(row.label)}: ${row.gap===null?"N/D":fmt(row.gap,1)+" pp"}"><rect class="gap-background" x="20" y="4" width="280" height="20"/><path class="gap-zero" d="M${mobileX(0)} 0V28"/>${row.gap===null?"":`<rect class="${row.gap<0?"gap-negative":"gap-positive"}" x="${Math.min(mobileX(0),mobileX(row.gap))}" y="4" width="${Math.abs(mobileX(row.gap)-mobileX(0))}" height="20"/>`}</svg></div>`).join("");
-      return `<div class="review-gap-mobile">${mobile}<div class="review-gap-mobile-axis"><span>${fmt(low,0)}</span><span>${fmt(high,0)}</span></div><p>${esc(translate("Brecha de NPS vs. mes anterior (pp)"))}</p></div><div class="review-gap-plot"><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(translate("Brecha de NPS por bloque"))}"><rect class="gap-background" x="${left}" y="${top}" width="${width-left-right}" height="${bottom-top}"/>${grid}${bars}<text x="${(left+width-right)/2}" y="${height-8}" text-anchor="middle">${esc(translate("Brecha de NPS vs. mes anterior (pp)"))}</text></svg></div>`;
-    }
     // Diverging count chart: the sign is a visual convention only. Source counts,
     // table and export stay nonnegative; neutral counts are not plotted.
     function reviewBlockCounts(rows,integer,translate,ariaLabel=translate("Variaciones de los bloques funcionales")){
@@ -248,6 +220,6 @@
       const axis=esc(translate("N.º de reseñas"));
       return legend+`<div class="review-gap-mobile review-block-count-mobile">${mobile}<div class="review-block-count-axis"><div class="review-gap-mobile-axis"><span>${integer(-high)}</span><span>0</span><span>${integer(high)}</span></div></div><p>${axis}</p></div><div class="review-gap-plot"><svg viewBox="0 0 ${width} ${bottom+48}" role="group" aria-label="${esc(ariaLabel)}"><rect class="gap-background" x="${left}" y="${top}" width="${plotWidth}" height="${bottom-top}"/>${ticks}${desktop}<text x="${(left+width-right)/2}" y="${bottom+40}" text-anchor="middle">${axis}</text></svg></div>`;
     }
-    window.MarketsCharts=Object.freeze({reviewBlockCounts,closestReviewPoint,lineChart,ratingBars,monthlyVoice,reviewBalance,reviewBalanceLegend,reviewSeriesColor,reviewGaps});
+    window.MarketsCharts=Object.freeze({reviewBlockCounts,lineChart,ratingBars,monthlyVoice});
   })();
 </script>

@@ -563,7 +563,7 @@ const MARKETS_REVIEW_SNAPSHOT_SCHEMA = 15;
 const MARKETS_REVIEW_SNAPSHOT_POINTER = 'MARKETS_REVIEW_SNAPSHOT_POINTER';
 const MARKETS_REVIEW_HELPFUL_MIN = 5;
 const MARKETS_REVIEW_PAGE_SIZE = 25;
-// The analytical source is independent of the selected NPS mode and of UI filters.
+// The analytical source is independent of UI filters.
 const MARKETS_REVIEW_SOURCE_SCHEMA = 1;
 const MARKETS_REVIEW_ANALYTICS_SOURCE_POINTER = 'MARKETS_REVIEW_ANALYTICS_SOURCE_POINTER';
 const MARKETS_REVIEW_ANALYTICS_SOURCE_PREVIOUS = 'MARKETS_REVIEW_ANALYTICS_SOURCE_PREVIOUS';
@@ -629,17 +629,10 @@ function marketsReviewVersionsWithoutAudience_(versions) {
   return versions.filter(value => !Array.isArray(value) || value[0] !== MARKETS_AUDIENCE_SHEET);
 }
 
-function marketsReviewNpsVersions_(properties, catalogVersion, audienceRevision = '') {
-  return [properties.MARKETS_REVIEW_SOURCE_GENERATION || '', properties.MARKETS_REVIEW_GEOGRAPHY_REVISION || '', catalogVersion,
-    ...(audienceRevision ? [[MARKETS_AUDIENCE_SHEET, audienceRevision]] : [])];
-}
-
 function marketsReviewSnapshotScope_(operation, filters, window) {
   if (filters.panel) { const { panel, ...scope } = filters; filters = scope; }
-  if (operation === 'ranking') return filters.analysisMonth && !filters.audience && filters.platform === 'ALL'
-    ? ['ranking', filters.country, filters.analysisMonth].join(':') : '';
   const withoutInference = filters.inferGeography === 'NO';
-  const comparesGeography = operation === 'nps' || (operation === 'analytics' && (filters.year || filters.analysisMonth));
+  const comparesGeography = operation === 'analytics' && (filters.year || filters.analysisMonth);
   if ((withoutInference && !comparesGeography) ||
       filters.audience || filters.platform !== 'ALL' || filters.topic || filters.rating || filters.search || filters.reviewKey ||
       filters.period || filters.sort || Number(filters.page || 0) !== 0) return marketsReviewRequestedScope_(operation, filters, window);
@@ -648,7 +641,6 @@ function marketsReviewSnapshotScope_(operation, filters, window) {
     return !filters.year && !filters.analysisMonth && filters.app === 'BBVA Empresas' && !filters.segment && window.start === marketsDefaultCommentStart_(window.end)
       ? ['page', filters.country, language].join(':') : '';
   }
-  if (operation === 'nps') return 'nps:' + filters.country + (withoutInference ? ':NO' : '');
   if (operation !== 'analytics') return '';
   if (filters.year || filters.analysisMonth) {
     if ((filters.year && filters.analysisMonth) || filters.start || filters.end || filters.app ||
@@ -666,7 +658,7 @@ function marketsReviewSnapshotScope_(operation, filters, window) {
 /** Solo filtros analíticos estructurados; nunca persistir búsquedas ni identidades. */
 function marketsReviewRequestedScope_(operation, filters, window) {
   if (filters.panel) { const { panel, ...scope } = filters; filters = scope; }
-  if (!['analytics', 'nps'].includes(operation) || !(filters.year || filters.analysisMonth) ||
+  if (operation !== 'analytics' || !(filters.year || filters.analysisMonth) ||
       filters.year && filters.analysisMonth) return '';
   const allowed = new Set(['country', 'platform', 'year', 'analysisMonth', 'entity', 'segment', 'audience', 'inferGeography', 'page', 'strictFreshness']);
   if (Object.keys(filters).some(key => !allowed.has(key) && filters[key])) return '';
@@ -675,19 +667,22 @@ function marketsReviewRequestedScope_(operation, filters, window) {
   return [operation, filters.country, 'requested', marketsReviewDigest_([selected, window.start, window.end, window.recent])].join(':');
 }
 
-function marketsReviewRequestedScopes_(properties, now = Date.now(), reviewNpsEnabled = true) {
+function marketsReviewRequestedScopes_(properties, now = Date.now()) {
   const raw = typeof properties.getProperty === 'function'
     ? properties.getProperty('MARKETS_REVIEW_REQUESTED_SCOPES') : properties.MARKETS_REVIEW_REQUESTED_SCOPES;
   const entries = safeJsonParse_(raw || '[]');
-  return Array.isArray(entries) ? entries.filter(entry => (reviewNpsEnabled || !['nps', 'ranking'].includes(entry.operation)) && now - entry.requestedAt >= 0 && now - entry.requestedAt < 21600000).slice(-8) : [];
+  return Array.isArray(entries) ? entries.filter(entry => entry.operation === 'analytics' && now - entry.requestedAt >= 0 && now - entry.requestedAt < 21600000).slice(-8) : [];
 }
 
-/** Legacy manifests are NPS-enabled. Geography and featured reviews remain independent. */
-function marketsReviewSnapshotCapabilitiesMatch_(manifest, enabled) {
-  return !!manifest && (manifest.reviewNpsEnabled !== false) === enabled &&
-    manifest.hasNpsAttribution && manifest.hasFeaturedReviews &&
-    (enabled ? manifest.hasAnnualNps && manifest.hasReviewRanking && manifest.hasAllSentimentGaps
-      : manifest.hasMonthlyBlockCounts && !manifest.hasAnnualNps && !manifest.hasReviewRanking && !manifest.hasAllSentimentGaps);
+/** Raw source partitions retain their old geography contract. The legacy flag is
+ * accepted on read only, so the existing source need not be rebuilt on deployment. */
+function marketsReviewHasGeographyAttribution_(manifest) {
+  return Boolean(manifest?.hasGeographyAttribution || manifest?.hasNpsAttribution);
+}
+
+function marketsReviewSnapshotCapabilitiesMatch_(manifest) {
+  return Boolean(manifest?.hasMonthlyBlockCounts && manifest.hasFeaturedReviews &&
+    manifest.hasMonthlyReviewMix && (!manifest.files || Boolean(manifest.files.MIX)) && marketsReviewHasGeographyAttribution_(manifest));
 }
 
 /** Keep large review payloads outside ScriptProperties. Only their manifest is published there. */
@@ -775,7 +770,7 @@ function cleanupMarketsReviewSnapshots_(properties, now = Date.now()) {
   let visited = 0, removed = 0;
   while (visited++ < 100 && removed < 20 && files.hasNext()) {
     const file = files.next();
-    if (/^market-pulse-review-snapshot-\d{4}-\d{2}-\d{2}-(?:ALL|UNKNOWN|[A-Z]{2}|source-(?:UNKNOWN|[A-Z]{2})-\d{4}-\d+)\.json\.gz$/.test(file.getName()) && !keep.has(file.getId())) {
+    if (/^market-pulse-review-snapshot-\d{4}-\d{2}-\d{2}-(?:ALL|UNKNOWN|MIX|[A-Z]{2}|source-(?:UNKNOWN|[A-Z]{2})-\d{4}-\d+)\.json\.gz$/.test(file.getName()) && !keep.has(file.getId())) {
       file.setTrashed(true); removed++;
     }
   }
@@ -808,7 +803,6 @@ function publishMarketsReviewSnapshot() {
 function publishMarketsReviewSnapshot_(force = false) {
   const publicationStarted = Date.now();
   const ss = openMarketsSpreadsheet_();
-  const reviewNpsEnabled = readMarketsReviewNpsEnabled_(ss);
   const properties = PropertiesService.getScriptProperties();
   const catalog = readAppCatalog_(ss), catalogVersion = marketsReviewCatalogVersion_(catalog);
   const current = properties.getProperties();
@@ -820,13 +814,10 @@ function publishMarketsReviewSnapshot_(force = false) {
   const audienceCatalog = marketsAudienceCatalog_(ss);
   const inputVersions = marketsReviewVersions_(current, catalogVersion, activeEngine, audienceCatalog.revision);
   const versions = marketsReviewVersions_(current, catalogVersion, engine, audienceCatalog.revision);
-  const npsVersions = marketsReviewNpsVersions_(current, catalogVersion);
   const stillCurrent = (currentCatalog = catalogVersion) => {
     const latest = properties.getProperties();
     const revision = marketsAudienceCatalog_(ss, true).revision;
-    return readMarketsReviewNpsEnabled_(ss) === reviewNpsEnabled &&
-      JSON.stringify(marketsReviewVersions_(latest, currentCatalog, undefined, revision)) === JSON.stringify(inputVersions) &&
-      JSON.stringify(marketsReviewNpsVersions_(latest, currentCatalog)) === JSON.stringify(npsVersions);
+    return JSON.stringify(marketsReviewVersions_(latest, currentCatalog, undefined, revision)) === JSON.stringify(inputVersions);
   };
   const deferred = reason => {
     console.log(JSON.stringify({ operation: 'review-publish', reason }));
@@ -834,22 +825,21 @@ function publishMarketsReviewSnapshot_(force = false) {
   };
   if (engine?.libraryVersion && engine.libraryVersion !== MARKETS_REVIEW_LIBRARY_VERSION) return deferred('migration-library');
   if (pending && pending.sourceGeneration !== (current.MARKETS_REVIEW_SOURCE_GENERATION || '')) return deferred('migration-source');
-  const requestedScopes = marketsReviewRequestedScopes_(current, Date.now(), reviewNpsEnabled);
+  const requestedScopes = marketsReviewRequestedScopes_(current, Date.now());
   const { end } = marketsReviewWindow_();
   const previousPointer = current[MARKETS_REVIEW_SNAPSHOT_POINTER] ?? null;
   const previous = safeJsonParse_(previousPointer || 'null');
   const baseViewCurrent = !force && !current.MARKETS_REVIEW_SNAPSHOT_REPAIR && previous?.schema === MARKETS_REVIEW_SNAPSHOT_SCHEMA &&
-    previous.analyticsSourceVersion === MARKETS_REVIEW_SOURCE_SCHEMA && marketsReviewSnapshotCapabilitiesMatch_(previous, reviewNpsEnabled) &&
-    previous.audienceVersion === MARKETS_REVIEW_AUDIENCE_VERSION && previous.end === end && JSON.stringify(previous.versions) === JSON.stringify(versions) &&
-    JSON.stringify(previous.npsVersions) === JSON.stringify(npsVersions);
+    previous.analyticsSourceVersion === MARKETS_REVIEW_SOURCE_SCHEMA && marketsReviewSnapshotCapabilitiesMatch_(previous) &&
+    previous.audienceVersion === MARKETS_REVIEW_AUDIENCE_VERSION && previous.end === end && JSON.stringify(previous.versions) === JSON.stringify(versions);
   const existingSource = safeJsonParse_(current[MARKETS_REVIEW_ANALYTICS_SOURCE_POINTER] || 'null');
   let sourceRepair = current[MARKETS_REVIEW_ANALYTICS_SOURCE_REPAIR];
   const sourceCovers = (source, entry) => (!sourceRepair || source?.publishedAt !== sourceRepair) &&
-    marketsReviewSourceCoversRequest_(source, entry, end, versions, reviewNpsEnabled);
+    marketsReviewSourceCoversRequest_(source, entry, end, versions);
   const needsExact = (entry, source) => !previous?.requestedScopes?.includes(entry.id) && !sourceCovers(source, entry);
   const viewCurrent = baseViewCurrent && !requestedScopes.some(entry => needsExact(entry, existingSource));
-  const sourceStart = marketsReviewSourceTargetStart_(existingSource, end, requestedScopes, reviewNpsEnabled);
-  const sourceDue = marketsReviewSourceRefreshDue_(properties, Date.now(), end, versions, reviewNpsEnabled);
+  const sourceStart = marketsReviewSourceTargetStart_(existingSource, end, requestedScopes);
+  const sourceDue = marketsReviewSourceRefreshDue_(properties, Date.now(), end, versions);
   if (viewCurrent && !sourceDue) return { complete: true, published: previous.count };
   const analyticsWindow = marketsReviewWindow_();
   const annualWindow = marketsAnnualReviewWindow_(analyticsWindow);
@@ -860,10 +850,10 @@ function publishMarketsReviewSnapshot_(force = false) {
   const previousWindow = marketsReviewAnalyticsWindow_({ analysisMonth: previousMonth }, end);
   const monthWindow = marketsReviewAnalyticsWindow_({ analysisMonth }, end);
   const earliest = [sourceStart, analyticsWindow.start, annualWindow.start, (Number(year) - 1) + '-01-01',
-    marketsReviewAnalyticsInputStart_({ analysisMonth }, monthWindow, reviewNpsEnabled),
-    marketsReviewAnalyticsInputStart_({ analysisMonth: previousMonth }, previousWindow, reviewNpsEnabled),
+    marketsReviewAnalyticsInputStart_({ analysisMonth }, monthWindow),
+    marketsReviewAnalyticsInputStart_({ analysisMonth: previousMonth }, previousWindow),
     ...requestedScopes.map(entry => entry.operation === 'analytics'
-      ? marketsReviewAnalyticsInputStart_(entry.filters, entry.window, reviewNpsEnabled) : entry.window.start)].sort()[0];
+      ? (entry.filters.analysisMonth ? entry.window.start : marketsReviewAnalyticsInputStart_(entry.filters, entry.window)) : entry.window.start)].sort()[0];
   const classification = pending ? { library: engine, knownBlocks: new Set([
     ...marketsReviewClassification_(ss).knownBlocks, ...marketsFunctionalLabelRows_(ss, engine.pins).map(row => row[2])
   ]),
@@ -902,7 +892,7 @@ function publishMarketsReviewSnapshot_(force = false) {
     if (typeof DriveApp !== 'object' || (!sourceDue && !force)) return false;
     try {
       return advanceMarketsReviewSources_(properties, allRows, topics, sourceStart, end, versions,
-        reviewNpsEnabled, deadline, sourceStillCurrent);
+        deadline, sourceStillCurrent);
     } catch (error) { console.warn('Fuente analítica diferida: ' + String(error?.message || error)); return false; }
   };
   // Existing views already serve users: resume the independent source checkpoint
@@ -951,11 +941,8 @@ function publishMarketsReviewSnapshot_(force = false) {
           Number.isInteger(row.helpful) && row.helpful > 0 && (period === 'history' || row.date.startsWith(period + '-')))
           .sort(compareMarketsHelpfulReviews_).slice(0, 3));
       }
-      if (reviewNpsEnabled) values['ranking:' + country + ':' + analysisMonth] = { start: analysisMonth + '-01', end,
-        rows: ['Android', 'iOS', 'Huawei'].flatMap(platform => summarizeMarketsReviewNps_(history.filter(row =>
-          row.platform === platform && row.date.startsWith(analysisMonth + '-'))).map(point => ({ ...point, country, platform }))) };
     }
-    const analytics = summarizeMarketsReviewAnalytics_(scoped, topics, { segment: 'DETRACTOR', entity: MARKETS_REVIEW_ENTITY }, analyticsWindow, annualWindow, reviewNpsEnabled);
+    const analytics = summarizeMarketsReviewAnalytics_(scoped, topics, { segment: 'DETRACTOR', entity: MARKETS_REVIEW_ENTITY }, analyticsWindow, annualWindow);
     values['analytics:' + country] = analytics;
     if (country === 'ALL') continue;
     for (const language of ['es', 'en', 'tr']) {
@@ -967,8 +954,6 @@ function publishMarketsReviewSnapshot_(force = false) {
       values['page:' + country + ':' + language] = page;
     }
   }
-  if (reviewNpsEnabled) values['ranking:ALL:' + analysisMonth] = { start: analysisMonth + '-01', end,
-    rows: MARKETS_WEB.countryCodes.flatMap(country => values['ranking:' + country + ':' + analysisMonth].rows) };
   for (const period of [analysisMonth, previousMonth, 'history']) {
     values['featured:ALL:' + period] = MARKETS_WEB.countryCodes.flatMap(country => values['featured:' + country + ':' + period]);
   }
@@ -982,17 +967,10 @@ function publishMarketsReviewSnapshot_(force = false) {
     const direct = !hasAssigned ? scoped : country === 'ALL' ? scoped.map(marketsReviewWithoutAssignedGeography_)
       : country === 'UNKNOWN' ? scoped.concat(reassigned).sort(compareMarketsReviewRows_)
       : scoped.filter(row => !marketsReviewHasAssignedGeography_(row));
-    if (reviewNpsEnabled) {
-      const inferredNps = { start: earliest, end, monthly: summarizeMarketsReviewNps_(scoped) };
-      values['nps:' + country] = inferredNps;
-      values['nps:' + country + ':NO'] = hasAssigned
-        ? { start: earliest, end, monthly: summarizeMarketsReviewNps_(direct) }
-        : inferredNps;
-    }
     for (const dateFilter of [{ year }, { analysisMonth }, { analysisMonth: previousMonth }]) {
       const filters = normalizeMarketsReviewFilters_({ country, ...dateFilter, segment: 'DETRACTOR', entity: MARKETS_REVIEW_ENTITY });
       const window = marketsReviewAnalyticsWindow_(filters, end);
-      const sourceStart = marketsReviewAnalyticsInputStart_(filters, window, reviewNpsEnabled);
+      const sourceStart = marketsReviewAnalyticsInputStart_(filters, window);
       const inRange = row => row.date >= sourceStart && row.date <= window.end;
       const compact = rows => filters.year ? compactMarketsReviewAnalyticsRows_(rows, window.end) : rows;
       const rowsForView = compact(scoped.filter(inRange));
@@ -1003,10 +981,10 @@ function publishMarketsReviewSnapshot_(force = false) {
         variants.push(allStars);
       }
       for (const selection of variants) {
-        const data = buildMarketsReviewAnalytics_(rowsForView, topics, selection, window, reviewNpsEnabled, true);
+        const data = buildMarketsReviewAnalytics_(rowsForView, topics, selection, window, true);
         values[marketsReviewSnapshotScope_('analytics', selection, window)] = data;
         const directFilters = { ...selection, inferGeography: 'NO' };
-        const directData = hasAssigned ? buildMarketsReviewAnalytics_(directRows, topics, directFilters, window, reviewNpsEnabled, true) : data;
+        const directData = hasAssigned ? buildMarketsReviewAnalytics_(directRows, topics, directFilters, window, true) : data;
         values[marketsReviewSnapshotScope_('analytics', directFilters, window)] = directData;
       }
     }
@@ -1019,30 +997,27 @@ function publishMarketsReviewSnapshot_(force = false) {
       .filter(row => (filters.country === 'ALL' || row.countries[0] === filters.country) &&
         (filters.platform === 'ALL' || row.platform === filters.platform) &&
         (!filters.audience || matchesMarketsReviewAudience_(filters.audience, { relevance: row.relevance })));
-    if (entry.operation === 'nps') {
-      values[entry.scope] = { start: window.start, end: window.end,
-        monthly: summarizeMarketsReviewNps_(scoped.filter(row => row.date >= window.start && row.date <= window.end)) };
-    } else {
-      const start = marketsReviewAnalyticsInputStart_(filters, window, reviewNpsEnabled);
-      const input = scoped.filter(row => row.date >= start && row.date <= window.end);
-      values[entry.scope] = buildMarketsReviewAnalytics_(filters.year ? compactMarketsReviewAnalyticsRows_(input, window.end) : input,
-        topics, filters, window, reviewNpsEnabled, true);
-    }
+    const start = marketsReviewAnalyticsInputStart_(filters, window);
+    const input = scoped.filter(row => row.date >= start && row.date <= window.end);
+    values[entry.scope] = buildMarketsReviewAnalytics_(filters.year ? compactMarketsReviewAnalyticsRows_(input, window.end) : input,
+      topics, filters, window, true);
   }
+  // One compact, PII-free shard, from the same verified generation and query.
+  values['voice:MIX'] = buildMarketsMonthlyReviewMix_(allRows, earliest, end);
   const count = Object.keys(values).length;
   const buildMs = Date.now() - viewBuildStarted;
   const publishStarted = Date.now();
-  const complete = writeMarketsReviewSnapshot_(properties, { end, versions, npsVersions, count, ...(engine ? { engine } : {}),
+  const complete = writeMarketsReviewSnapshot_(properties, { end, versions, count, ...(engine ? { engine } : {}),
     audienceVersion: MARKETS_REVIEW_AUDIENCE_VERSION,
     ...(audienceCatalog.revision ? { audienceRevision: audienceCatalog.revision } : {}), requestedScopes: requestedScopes.filter(entry => Object.hasOwn(values, entry.scope)).map(entry => entry.id),
-    analyticsSourceVersion: MARKETS_REVIEW_SOURCE_SCHEMA, reviewNpsEnabled, hasMonthlyBlockCounts: !reviewNpsEnabled, hasReviewRanking: reviewNpsEnabled, hasFeaturedReviews: true,
-    hasAnnualNps: reviewNpsEnabled, hasNpsAttribution: true, hasAllSentimentGaps: reviewNpsEnabled, schema: MARKETS_REVIEW_SNAPSHOT_SCHEMA }, values,
+    analyticsSourceVersion: MARKETS_REVIEW_SOURCE_SCHEMA, hasMonthlyBlockCounts: true, hasFeaturedReviews: true,
+    hasGeographyAttribution: true, hasMonthlyReviewMix: true, schema: MARKETS_REVIEW_SNAPSHOT_SCHEMA }, values,
     () => end === marketsReviewWindow_().end && stillCurrent(marketsReviewCatalogVersion_(readAppCatalog_(ss))), previousPointer);
   if (complete && current.MARKETS_REVIEW_SNAPSHOT_REPAIR) properties.deleteProperty('MARKETS_REVIEW_SNAPSHOT_REPAIR');
   // The two pointers commit separately. Source failure cannot invalidate a view,
   // and a view failure cannot invalidate a compatible published analytical source.
   if (complete) publishSource(publicationStarted + 250000);
-  console.log(JSON.stringify({ operation: 'review-publish', complete, count, end, queryMs, buildMs, reviewNpsEnabled,
+  console.log(JSON.stringify({ operation: 'review-publish', complete, count, end, queryMs, buildMs,
     publishMs: Date.now() - publishStarted }));
   return { complete, published: complete ? count : 0 };
 }
@@ -1074,7 +1049,7 @@ function getMarketsReviewPage(filters, snapshotOnly = false) {
     const page = queryMarketsReviews_(ss, query, window, false, catalog, paging);
     if (country !== 'ALL') page.counts[filters.country] = page.total;
     return page;
-  }, timing, snapshotOnly === true, true, true);
+  }, timing, snapshotOnly === true, true);
   if (!page) return null;
   if (page.reviewPending) return page;
   let localized = page;
@@ -1151,83 +1126,11 @@ function paginateMarketsReviews_(rows, filters, window) {
     counts, topics: filters.topics, window };
 }
 
-/** The annual plot needs counts by month and entity without review text or other panels. */
-function getMarketsReviewNps(filters, snapshotOnly = false) {
-  const started = Date.now();
-  currentMarketsUserEmail_();
-  const ss = openMarketsSpreadsheet_();
-  if (!readMarketsReviewNpsEnabled_(ss)) return { reviewNpsEnabled: false, monthly: [] };
-  const { country, audience, inferGeography, year, strictFreshness } = normalizeMarketsReviewFilters_(filters);
-  if (!year) throw new Error('Selecciona un año para consultar el NPS.');
-  const scope = { country, audience, inferGeography, year, strictFreshness, platform: 'ALL' };
-  const window = marketsReviewAnalyticsWindow_(scope, marketsReviewWindow_().end);
-  const timing = {};
-  if (window.end < window.start) return { monthly: [] };
-  const data = readMarketsReviewCache_(ss, 'nps', scope, window, catalog => {
-    const rows = queryMarketsReviews_(ss, { ...scope, npsOnly: true, deferBlocks: true, interactive: true, timing }, window, false, catalog);
-    const aggregateStarted = Date.now();
-    const monthly = summarizeMarketsReviewNps_(rows);
-    timing.aggregateMs = Date.now() - aggregateStarted;
-    timing.input = rows.length;
-    return { monthly };
-  }, timing, snapshotOnly === true, true, true);
-  if (!readMarketsReviewNpsEnabled_(ss)) return { reviewNpsEnabled: false, monthly: [] };
-  if (!data) return null;
-  if (data.reviewPending) return data;
-  return { reviewNpsEnabled: true, monthly: data.monthly.filter(point => point.month.startsWith(year + '-')),
-    timing: { ...timing, durationMs: Date.now() - started } };
-}
-
-function getMarketsReviewRanking(filters) {
-  currentMarketsUserEmail_();
-  const ss = openMarketsSpreadsheet_();
-  if (!readMarketsReviewNpsEnabled_(ss)) return { reviewNpsEnabled: false, rows: [] };
-  const normalized = normalizeMarketsReviewFilters_(filters);
-  const month = normalized.analysisMonth || marketsReviewWindow_().end.slice(0, 7);
-  const scope = { country: normalized.country, platform: 'ALL', analysisMonth: month, strictFreshness: normalized.strictFreshness };
-  const window = marketsReviewAnalyticsWindow_(scope, marketsReviewWindow_().end), timing = {};
-  const value = readMarketsReviewCache_(ss, 'ranking', scope, window, () => {
-    tryQueueMarketsReviewRefresh_(() => queueMarketsReviewSnapshotRefresh_(undefined, undefined, 'ranking', false, true));
-    throw marketsReviewPendingError_('El ranking de NPS se está publicando. Reintenta en unos minutos.');
-  }, timing, false, true, true);
-  if (!readMarketsReviewNpsEnabled_(ss)) return { reviewNpsEnabled: false, rows: [] };
-  if (value.reviewPending) return value;
-  return { ...value, reviewNpsEnabled: true, rows: consolidateMarketsReviewRanking_(value.rows), timing };
-}
-
-function consolidateMarketsReviewRanking_(rows) {
-  const groups = new Map();
-  for (const row of rows) {
-    if (row.platform !== 'Android' && row.platform !== 'iOS') continue;
-    const key = JSON.stringify([row.country, row.entity]);
-    const group = groups.get(key) || { country: row.country, entity: row.entity, total: 0, promoters: 0, detractors: 0 };
-    group.total += row.total;
-    group.promoters += row.promoters;
-    group.detractors += row.detractors;
-    groups.set(key, group);
-  }
-  return [...groups.values()].map(group => ({ ...group, balance: reviewBalancePoints_(group) }));
-}
-
-function summarizeMarketsReviewNps_(rows) {
-  const monthly = new Map();
-  for (const row of rows) {
-    const month = row.date.slice(0, 7);
-    for (const entity of row.entities) {
-      const key = JSON.stringify([entity, month]);
-      const point = monthly.get(key) || { entity, month, total: 0, promoters: 0, detractors: 0, assignedGeography: 0 };
-      countMarketsReviewNps_(point, row);
-      monthly.set(key, point);
-    }
-  }
-  return [...monthly.values()].map(point => ({ ...point, balance: reviewBalancePoints_(point) }));
-}
-
+/** Authenticated review analytics, including the compact monthly review distribution. */
 function getMarketsReviewAnalytics(filters, snapshotOnly = false) {
   const requestStarted = Date.now();
   currentMarketsUserEmail_();
   const ss = openMarketsSpreadsheet_();
-  const reviewNpsEnabled = readMarketsReviewNpsEnabled_(ss);
   const panel = filters?.panel;
   filters = normalizeMarketsReviewFilters_(filters);
   if (panel !== undefined) {
@@ -1244,8 +1147,9 @@ function getMarketsReviewAnalytics(filters, snapshotOnly = false) {
   const timing = {};
   const timingPanel = filters.panel;
   if (timingPanel) timing.panel = timingPanel;
+  const readContext = {};
   let data = readMarketsReviewCache_(ss, 'analytics', filters, window, (catalog, versions) => {
-    const start = marketsReviewAnalyticsInputStart_(filters, window, reviewNpsEnabled);
+    const start = marketsReviewAnalyticsInputStart_(filters, window);
     const sourceStart = start;
     const range = { start: sourceStart, end: window.end };
     const query = { country: filters.country, platform: filters.platform, start: sourceStart };
@@ -1274,26 +1178,34 @@ function getMarketsReviewAnalytics(filters, snapshotOnly = false) {
     }
     timing.source = timing.source || 'cache';
     const aggregateStarted = Date.now();
-    const result = buildMarketsReviewAnalytics_(rows.filter(row => row.date >= start), topics, filters, window, reviewNpsEnabled, true);
+    const result = buildMarketsReviewAnalytics_(rows.filter(row => row.date >= start), topics, filters, window, true);
     timing.aggregateMs = Date.now() - aggregateStarted;
     timing.input = rows.length;
     return result;
-  }, timing, snapshotOnly === true, reviewNpsEnabled, true);
-  if (readMarketsReviewNpsEnabled_(ss) !== reviewNpsEnabled) throw new Error('La configuración del NPS cambió. Reintenta la consulta.');
+  }, timing, snapshotOnly === true, true, readContext);
   if (!data) return null;
-  if (data.reviewPending) return data;
+  const reviewMix = filters.analysisMonth ? readMarketsMonthlyReviewMix_(ss, filters, window, timing, snapshotOnly === true, readContext.properties) : null;
+  if (data.reviewPending) return filters.analysisMonth ? { ...data, reviewMix } : data;
   // The exact published view can still be reused, but do not send unrelated panels.
   if (panel === 'heatmap') data = { window: data.window, topics: data.topics, entities: data.entities,
     total: data.total, leadingBlock: data.leadingBlock, entityOptions: data.entityOptions, examples: [], annual: null };
   if (panel === 'indicators') data = { window: data.window, topics: data.topics, annual: data.annual,
     entityOptions: data.entityOptions, examples: [] };
+  // Project only current count fields from a compatible historical view. This
+  // also prevents removed balance metrics from leaking through older snapshots.
+  const fields = ['window', 'topics', 'entities', 'total', 'leadingBlock', 'entityOptions', 'examples', 'annual', 'deltas', 'recentTotal', 'observedReviewCountByVolumeKey'];
+  data = Object.fromEntries(fields.filter(key => Object.hasOwn(data, key)).map(key => [key, data[key]]));
+  if (Array.isArray(data.deltas)) data.deltas = data.deltas.map(row => ({ id: row.id, label: row.label,
+    total: row.total, promoters: row.promoters, detractors: row.detractors, neutral: row.total - row.promoters - row.detractors,
+    weight: row.weight, ...(row.assignedGeography === undefined ? {} : { assignedGeography: row.assignedGeography })
+  })).sort((a, b) => b.total - a.total || a.label.localeCompare(b.label));
   function localizeReview({ translations, replyTranslations, relevance, ...review }) {
     const translated = translations?.[language];
     return { ...review, reply: replyTranslations?.[language] || review.reply, text: translated || review.original, translated: Boolean(translated && translated !== review.original) };
   }
   return {
-    ...localizeMarketsReviewTopics_(ss, data, language), reviewNpsEnabled,
-    ...(filters.year && !reviewNpsEnabled ? { monthly: [], monthlyEntityOptions: [] } : {}),
+    ...localizeMarketsReviewTopics_(ss, data, language),
+    ...(filters.analysisMonth ? { reviewMix } : {}),
     timing: { ...timing, durationMs: Date.now() - requestStarted },
     examples: data.examples.map(({ block, review }) => ({ block, review: localizeReview(review) })),
     annual: data.annual ? { ...data.annual, topHelpful: data.annual.topHelpful.map(localizeReview),
@@ -1318,33 +1230,30 @@ function marketsReviewAnalyticsWindow_(filters, today) {
   return window;
 }
 
-function marketsReviewAnalyticsInputStart_(filters, window, reviewNpsEnabled) {
+function marketsReviewAnalyticsInputStart_(filters, window) {
   if (filters.panel === 'heatmap') return window.start;
   if (filters.year) return (Number(filters.year) - 1) + '-01-01';
-  if (filters.analysisMonth) return reviewNpsEnabled ? window.start : window.recent;
+  if (filters.analysisMonth) return window.recent;
   return [marketsAnnualReviewWindow_(window).start, window.start].sort()[0];
 }
 
-function buildMarketsReviewAnalytics_(rows, topics, filters, window, reviewNpsEnabled = true, viewOnly = false) {
+function buildMarketsReviewAnalytics_(rows, topics, filters, window, viewOnly = false) {
   const annual = filters.year ? { start: window.start, end: window.end } : marketsAnnualReviewWindow_(window);
   if (filters.panel === 'indicators') {
     const entity = filters.entity || MARKETS_REVIEW_ENTITY;
     const summary = summarizeAnnualMarketsReviews_(rows, entity, annual, true);
     const prior = rows.filter(row => row.date.startsWith(String(Number(filters.year) - 1) + '-'));
     summary.previousTotal = prior.length ? prior.filter(row => entity === 'ALL' || row.entities.includes(entity)).length : null;
-    return { window, topics, reviewNpsEnabled, annual: summary, examples: [], entityOptions: [...new Set(rows
+    return { window, topics, annual: summary, examples: [], entityOptions: [...new Set(rows
       .filter(row => row.date >= window.start && row.date <= window.end).flatMap(row => row.entities))].sort() };
   }
   if (filters.panel === 'heatmap') {
-    // No annual metadata, example selection or NPS computation is needed for the matrix.
-    return { ...summarizeMarketsReviewAnalytics_(rows, topics, filters, window, annual, false, true), reviewNpsEnabled };
+    // No annual metadata or example selection is needed for the matrix.
+    return summarizeMarketsReviewAnalytics_(rows, topics, filters, window, annual, true);
   }
-  // Annual charts use their own NPS endpoint; monthly panels never consume annual KPIs.
   const monthlyOnly = viewOnly && Boolean(filters.analysisMonth);
-  const input = monthlyOnly && !reviewNpsEnabled ? rows.filter(row => row.date >= window.recent) : rows;
-  const result = summarizeMarketsReviewAnalytics_(input, topics, filters, window, annual,
-    reviewNpsEnabled && !(viewOnly && filters.year), monthlyOnly);
-  result.reviewNpsEnabled = reviewNpsEnabled;
+  const input = monthlyOnly ? rows.filter(row => row.date >= window.recent) : rows;
+  const result = summarizeMarketsReviewAnalytics_(input, topics, filters, window, annual, monthlyOnly);
   if (filters.analysisMonth && filters.country !== 'ALL' && filters.country !== 'UNKNOWN') {
     // Captured comments after query filters, never a denominator for total store ratings.
     result.observedReviewCountByVolumeKey = {};
@@ -1397,10 +1306,11 @@ function marketsReviewAnalyticsSourceKey_(ss, query, range, versions) {
 
 function marketsReviewCacheKey_(ss, operation, filters, window, versions) {
   const scope = Object.keys(filters).sort().map(key => [key, filters[key]]);
-  const hasAttribution = operation === 'nps' || operation === 'analytics-source-compact' || (operation === 'analytics' && filters.analysisMonth);
+  const hasAttribution = operation === 'analytics-source-compact' || (operation === 'analytics' && filters.analysisMonth);
   const parts = ['review', MARKETS_REVIEW_SNAPSHOT_SCHEMA, MARKETS_REVIEW_AUDIENCE_VERSION, operation,
     ss.getId(), window.start, window.end, versions, scope];
-  if (hasAttribution) parts.push('nps-attribution-v1');
+  if (hasAttribution) parts.push('geography-attribution-v1');
+  if (operation === 'analytics' || operation === 'analytics-source-v1') parts.push('block-counts-v2');
   if (operation === 'page') parts.push('scoped-evidence-v3');
   return 'market-review:' + marketsReviewDigest_(parts);
 }
@@ -1409,7 +1319,7 @@ function marketsReviewCacheKey_(ss, operation, filters, window, versions) {
 function marketsReviewEffectiveWindow_(snapshot, operation, filters, window) {
   if (filters.strictFreshness || !snapshot?.end || !window.end || snapshot.end >= window.end) return window;
   const period = filters.analysisMonth || filters.year;
-  if (!period || !['analytics', 'nps', 'ranking'].includes(operation) || !snapshot.end.startsWith(period) ||
+  if (!period || operation !== 'analytics' || !snapshot.end.startsWith(period) ||
       snapshot.end < (window.recent || window.start)) return window;
   return { ...window, end: snapshot.end };
 }
@@ -1428,7 +1338,7 @@ function marketsReviewSourceCurrent_(manifest, end, versions, start) {
 
 /** Keep the standard two calendar years, expand to three only on demand,
  * and retain already published historical coverage inside that hard horizon. */
-function marketsReviewSourceTargetStart_(source, end, requests, enabled) {
+function marketsReviewSourceTargetStart_(source, end, requests) {
   const year = Number(end.slice(0, 4)), minimum = (year - 2) + '-01-01';
   const starts = [(year - 1) + '-01-01'];
   const existing = source?.analyticsSources?.start;
@@ -1437,26 +1347,26 @@ function marketsReviewSourceTargetStart_(source, end, requests, enabled) {
   }
   for (const entry of requests) {
     if (!entry.filters || !entry.window) continue;
-    const start = entry.operation === 'analytics' ? marketsReviewAnalyticsInputStart_(entry.filters, entry.window, enabled) : entry.window.start;
+    const start = entry.operation === 'analytics' ? marketsReviewAnalyticsInputStart_(entry.filters, entry.window) : entry.window.start;
     if (start && start >= minimum && start <= end && entry.window.end <= end) starts.push(start.slice(0, 4) + '-01-01');
   }
   return starts.sort()[0];
 }
 
-function marketsReviewSourceRefreshDue_(properties, now, end, versions, enabled = true) {
+function marketsReviewSourceRefreshDue_(properties, now, end, versions) {
   const source = safeJsonParse_(properties.getProperty(MARKETS_REVIEW_ANALYTICS_SOURCE_POINTER) || 'null');
   const retry = safeJsonParse_(properties.getProperty(MARKETS_REVIEW_ANALYTICS_SOURCE_RETRY) || 'null');
-  const start = marketsReviewSourceTargetStart_(source, end, marketsReviewRequestedScopes_(properties, now, enabled), enabled);
+  const start = marketsReviewSourceTargetStart_(source, end, marketsReviewRequestedScopes_(properties, now));
   const repair = source?.publishedAt && properties.getProperty(MARKETS_REVIEW_ANALYTICS_SOURCE_REPAIR) === source.publishedAt;
   return (repair || !marketsReviewSourceCurrent_(source, end, versions, start)) &&
     (!retry || retry.end !== end || retry.start !== start || retry.revisions !== JSON.stringify(versions) || retry.next <= now);
 }
 
-function advanceMarketsReviewSources_(properties, rows, topics, start, end, versions, mode, deadline, isCurrent) {
+function advanceMarketsReviewSources_(properties, rows, topics, start, end, versions, deadline, isCurrent) {
   const before = safeJsonParse_(properties.getProperty(MARKETS_REVIEW_ANALYTICS_SOURCE_POINTER) || 'null');
   const previousRetry = safeJsonParse_(properties.getProperty(MARKETS_REVIEW_ANALYTICS_SOURCE_RETRY) || 'null');
   const diagnostic = {};
-  const complete = publishMarketsReviewSources_(properties, rows, topics, start, end, versions, mode, deadline, isCurrent, diagnostic);
+  const complete = publishMarketsReviewSources_(properties, rows, topics, start, end, versions, deadline, isCurrent, diagnostic);
   if (complete) properties.deleteProperty(MARKETS_REVIEW_ANALYTICS_SOURCE_RETRY);
   else {
     const after = safeJsonParse_(properties.getProperty(MARKETS_REVIEW_ANALYTICS_SOURCE_POINTER) || 'null');
@@ -1477,7 +1387,7 @@ function advanceMarketsReviewSources_(properties, rows, topics, start, end, vers
  *  an empty partition. A deadline, CAS and a separate last-complete pointer
  *  protect both the existing views and previous reusable sources.
  */
-function publishMarketsReviewSources_(properties, rows, topics, start, end, versions, mode, deadline, isCurrent, diagnostic = {}) {
+function publishMarketsReviewSources_(properties, rows, topics, start, end, versions, deadline, isCurrent, diagnostic = {}) {
   const pointer = properties.getProperty(MARKETS_REVIEW_ANALYTICS_SOURCE_POINTER);
   const previous = safeJsonParse_(pointer || 'null');
   const countries = [...MARKETS_WEB.countryCodes, 'UNKNOWN'];
@@ -1492,7 +1402,7 @@ function publishMarketsReviewSources_(properties, rows, topics, start, end, vers
   const resume = !repair && previous?.analyticsSources?.schema === MARKETS_REVIEW_SOURCE_SCHEMA && previous.end === end &&
     previous.analyticsSources.start === start && JSON.stringify(previous.versions) === JSON.stringify(versions);
   const manifest = { schema: MARKETS_REVIEW_SNAPSHOT_SCHEMA, end, versions, audienceVersion: MARKETS_REVIEW_AUDIENCE_VERSION,
-    reviewNpsEnabled: mode, hasNpsAttribution: true, hasAllSentimentGaps: mode, hasMonthlyBlockCounts: !mode,
+    hasGeographyAttribution: true,
     publishedAt: resume ? previous.publishedAt : new Date().toISOString() };
   for (const country of countries) for (let year = lastYear; year >= firstYear; year--) groups.set(country + ':' + year, []);
   for (const row of rows) {
@@ -1511,9 +1421,9 @@ function publishMarketsReviewSources_(properties, rows, topics, start, end, vers
     // Prioritize complete coverage for the oldest pending structured selections, then current-year coverage.
     // A country/year partition is reusable across entities, sentiments and audiences; do not materialize every combination.
     const priority = new Map();
-    for (const entry of marketsReviewRequestedScopes_(properties, Date.now(), mode)) {
+    for (const entry of marketsReviewRequestedScopes_(properties, Date.now())) {
       if (!entry.filters || !entry.window) continue;
-      const from = entry.operation === 'analytics' ? marketsReviewAnalyticsInputStart_(entry.filters, entry.window, mode) : entry.window.start;
+      const from = entry.operation === 'analytics' ? marketsReviewAnalyticsInputStart_(entry.filters, entry.window) : entry.window.start;
       if (!from || from < start || entry.window.end > end) continue;
       const selected = entry.filters.country === 'ALL' || (entry.filters.country === 'UNKNOWN' && entry.filters.inferGeography === 'NO')
         ? countries : [entry.filters.country];
@@ -1627,15 +1537,14 @@ function publishMarketsReviewSources_(properties, rows, topics, start, end, vers
 }
 
 /** Resolve only fully covered partitions. Missing/corrupt data is never an empty sample. */
-function marketsReviewSourcePlan_(snapshot, operation, filters, window, enabled) {
+function marketsReviewSourcePlan_(snapshot, operation, filters, window) {
   const source = snapshot?.analyticsSources;
   if (source?.schema !== MARKETS_REVIEW_SOURCE_SCHEMA || !source.partitions || !Array.isArray(source.countries) ||
       !source.topics || source.end !== snapshot.end) return null;
-  const start = operation === 'analytics' ? marketsReviewAnalyticsInputStart_(filters, window, enabled)
-    : operation === 'ranking' ? filters.analysisMonth + '-01' : window.start;
+  const start = operation === 'analytics' ? marketsReviewAnalyticsInputStart_(filters, window) : window.start;
   if (!start || !window.end || start < source.start || window.end > source.end || start > window.end) return null;
   const countries = filters.country === 'ALL' || (filters.country === 'UNKNOWN' && filters.inferGeography === 'NO')
-    ? source.countries.filter(country => operation !== 'ranking' || country !== 'UNKNOWN') : [filters.country];
+    ? source.countries : [filters.country];
   const parts = [];
   let size = 0;
   for (const country of countries) {
@@ -1662,12 +1571,11 @@ function marketsReviewSourcePlan_(snapshot, operation, filters, window, enabled)
 }
 
 /** A current verified source is sufficient; do not materialize every UI combination. */
-function marketsReviewSourceCoversRequest_(source, entry, end, versions, enabled) {
+function marketsReviewSourceCoversRequest_(source, entry, end, versions) {
   return Boolean(source?.schema === MARKETS_REVIEW_SNAPSHOT_SCHEMA && source.end === end &&
-    source.audienceVersion === MARKETS_REVIEW_AUDIENCE_VERSION && source.hasNpsAttribution &&
-    (source.reviewNpsEnabled !== false ? source.hasAllSentimentGaps : source.hasMonthlyBlockCounts) &&
+    source.audienceVersion === MARKETS_REVIEW_AUDIENCE_VERSION && marketsReviewHasGeographyAttribution_(source) &&
     JSON.stringify(source.versions) === JSON.stringify(versions) && entry?.filters && entry?.window &&
-    marketsReviewSourcePlan_(source, entry.operation, entry.filters, entry.window, enabled));
+    marketsReviewSourcePlan_(source, entry.operation, entry.filters, entry.window));
 }
 
 function queueMarketsReviewSourceRepair_(snapshot, fileKey) {
@@ -1690,26 +1598,25 @@ function marketsReviewPageCanUseSource_(filters) {
     !filters.topic && !filters.search && !filters.reviewKey && !filters.year && !filters.analysisMonth);
 }
 
-function readMarketsReviewSources_(ss, operation, filters, window, properties, versions, enabled, timing, attempts, pointers, cacheOnly, freshOnly = false) {
+function readMarketsReviewSources_(ss, operation, filters, window, properties, versions, timing, attempts, pointers, cacheOnly, freshOnly = false) {
   // Only structured scopes are supported; never persist or approximate free text.
   const pageSource = operation === 'page' && marketsReviewPageCanUseSource_(filters);
-  if (!pageSource && operation !== 'ranking' && !marketsReviewRequestedScope_(operation, filters, window)) return undefined;
-  if (operation === 'ranking' && (!filters.analysisMonth || filters.audience || filters.platform !== 'ALL')) return undefined;
+  if (!pageSource && !marketsReviewRequestedScope_(operation, filters, window)) return undefined;
   for (const pointer of pointers) {
     const snapshot = safeJsonParse_(properties[pointer] || 'null');
     if (!snapshot?.analyticsSources) continue;
     const effective = marketsReviewEffectiveWindow_(snapshot, operation, filters, window);
     const diagnostic = { pointer, source: 'analytics-source', end: snapshot.end };
     attempts.push(diagnostic);
-    // Facts are mode-independent, but taxonomy, geography, relevance and catalog
+    // Facts are reusable, but taxonomy, geography, relevance and catalog
     // revisions must match. Source generation may be stale only within policy.
     const state = marketsReviewSnapshotState_(snapshot, 'analytics', filters, effective, versions, properties,
-      Date.now(), diagnostic, pointer === MARKETS_REVIEW_ANALYTICS_SOURCE_PREVIOUS, snapshot.reviewNpsEnabled !== false);
+      Date.now(), diagnostic, pointer === MARKETS_REVIEW_ANALYTICS_SOURCE_PREVIOUS);
     if (!state || (freshOnly && state.freshness !== 'fresh')) continue;
-    const plan = marketsReviewSourcePlan_(snapshot, operation, filters, effective, enabled);
+    const plan = marketsReviewSourcePlan_(snapshot, operation, filters, effective);
     if (!plan) { diagnostic.reason = 'source-coverage-or-budget'; continue; }
     const key = marketsReviewCacheKey_(ss, operation + '-source-v1', filters, effective,
-      [snapshot.versions, snapshot.publishedAt, enabled, plan.parts.map(part => snapshot.files[part.key])]);
+      [snapshot.versions, snapshot.publishedAt, plan.parts.map(part => snapshot.files[part.key])]);
     let cacheSource = 'L1';
     const value = readMarketsWebCache_(key, () => {
       if (cacheOnly) return undefined;
@@ -1766,26 +1673,14 @@ function readMarketsReviewSources_(ss, operation, filters, window, properties, v
         result.rows = result.rows.map(({ translations, replyTranslations, relevance, ...row }) => ({ ...row,
           text: translations?.[language] || row.original, translated: Boolean(translations?.[language] && translations[language] !== row.original),
           reply: replyTranslations?.[language] || row.reply }));
-      } else if (operation === 'analytics') result = buildMarketsReviewAnalytics_(rows, snapshot.analyticsSources.topics, filters, effective, enabled, true);
-      else if (operation === 'nps') result = { monthly: summarizeMarketsReviewNps_(rows) };
-      else {
-        const groups = new Map();
-        for (const row of rows) {
-          const country = row.countries[0], platform = row.platform, key = country + ':' + platform;
-          if (!groups.has(key)) groups.set(key, { country, platform, rows: [] });
-          groups.get(key).rows.push(row);
-        }
-        result = { start: filters.analysisMonth + '-01', end: effective.end,
-          rows: [...groups.values()].flatMap(group => summarizeMarketsReviewNps_(group.rows)
-            .map(point => ({ ...point, country: group.country, platform: group.platform }))) };
-      }
+      } else result = buildMarketsReviewAnalytics_(rows, snapshot.analyticsSources.topics, filters, effective, true);
       timing.aggregateMs = Date.now() - aggregateStarted;
       cacheSource = 'analytic-source';
       return result;
     }, operation === 'analytics' || pageSource ? 6 : 2, timing, !cacheOnly);
     if (value === undefined) continue;
     Object.assign(timing, state, { source: cacheSource === 'L1' ? 'cache' : 'snapshot', cacheSource });
-    if (state.refreshDue && !cacheOnly) timing.refreshQueued = tryQueueMarketsReviewRefresh_(() => queueMarketsReviewSnapshotRefresh_(undefined, undefined, operation, false, enabled));
+    if (state.refreshDue && !cacheOnly) timing.refreshQueued = tryQueueMarketsReviewRefresh_(() => queueMarketsReviewSnapshotRefresh_(undefined, undefined, operation, false));
     return value;
   }
   return undefined;
@@ -1795,22 +1690,20 @@ function marketsReviewPendingError_(message) {
   return Object.assign(new Error(message), { code: 'REVIEW_SNAPSHOT_PENDING' });
 }
 
-function readMarketsReviewCache_(ss, operation, filters, window, builder, timing = {}, snapshotOnly = false, reviewNpsEnabled = true, allowPending = false) {
+function readMarketsReviewCache_(ss, operation, filters, window, builder, timing = {}, snapshotOnly = false, allowPending = false, readContext = null) {
   const started = Date.now();
   const properties = PropertiesService.getScriptProperties().getProperties();
+  if (readContext) readContext.properties = properties;
   const catalog = readAppCatalog_(ss);
   const catalogVersion = marketsReviewCatalogVersion_(catalog);
-  const isNps = operation === 'nps' || operation === 'ranking';
   const usesAudience = operation === 'analytics' || operation === 'analytics-source-compact' || Boolean(filters.audience);
   const audienceRevision = usesAudience ? marketsAudienceCatalog_(ss).revision : '';
-  const versions = isNps ? marketsReviewNpsVersions_(properties, catalogVersion, audienceRevision)
-    : marketsReviewVersions_(properties, catalogVersion, undefined, audienceRevision);
-  const modeKey = operation === 'analytics' ? ['review-nps-enabled', reviewNpsEnabled] : null;
+  const versions = marketsReviewVersions_(properties, catalogVersion, undefined, audienceRevision);
   // Opaque compatibility signature lets the UI withdraw formerly valid stale data
   // when classification/audience/geography contracts change during revalidation.
-  timing.reviewContract = marketsReviewDigest_([operation, versions.slice(1), modeKey]);
+  timing.reviewContract = marketsReviewDigest_([operation, versions.slice(1)]);
   const snapshotScope = marketsReviewSnapshotScope_(operation, filters, window);
-  const maxParts = operation === 'analytics' || operation === 'page' ? 6 : operation === 'nps' ? 2 : 1;
+  const maxParts = operation === 'analytics' || operation === 'page' ? 6 : 1;
   const attempts = [];
   const log = () => {
     timing.durationMs = Date.now() - started;
@@ -1819,12 +1712,10 @@ function readMarketsReviewCache_(ss, operation, filters, window, builder, timing
   const pointers = [MARKETS_REVIEW_SNAPSHOT_POINTER, 'MARKETS_REVIEW_SNAPSHOT_PREVIOUS'];
   const sourcePointers = [MARKETS_REVIEW_ANALYTICS_SOURCE_POINTER, MARKETS_REVIEW_ANALYTICS_SOURCE_PREVIOUS];
   const trySources = (selected, freshOnly = false) => {
-    if ((!['analytics', 'nps', 'ranking'].includes(operation) && !(operation === 'page' && marketsReviewPageCanUseSource_(filters))) ||
+    if ((operation !== 'analytics' && !(operation === 'page' && marketsReviewPageCanUseSource_(filters))) ||
         !selected.some(key => safeJsonParse_(properties[key] || 'null')?.analyticsSources)) return undefined;
-    const sourceVersions = isNps ? marketsReviewVersions_(properties, catalogVersion, undefined,
-      usesAudience ? audienceRevision : marketsAudienceCatalog_(ss).revision) : versions;
-    return readMarketsReviewSources_(ss, operation, filters, window, properties, sourceVersions,
-      reviewNpsEnabled, timing, attempts, selected, snapshotOnly, freshOnly);
+    return readMarketsReviewSources_(ss, operation, filters, window, properties, versions,
+      timing, attempts, selected, snapshotOnly, freshOnly);
   };
   let repair = false, currentSourceTried = false;
   if (snapshotScope) for (const pointer of pointers) {
@@ -1836,31 +1727,28 @@ function readMarketsReviewCache_(ss, operation, filters, window, builder, timing
     }
     const snapshot = safeJsonParse_(properties[pointer] || 'null');
     const diagnostic = { pointer, end: snapshot?.end, publishedAt: snapshot?.publishedAt,
-      flags: snapshot && { annualNps: snapshot.hasAnnualNps, attribution: snapshot.hasNpsAttribution,
-        allSentimentGaps: snapshot.hasAllSentimentGaps, ranking: snapshot.hasReviewRanking },
+      flags: snapshot && { attribution: marketsReviewHasGeographyAttribution_(snapshot), blockCounts: snapshot.hasMonthlyBlockCounts },
       shards: Object.keys(snapshot?.files || {}).length };
     attempts.push(diagnostic);
     const isPrevious = pointer !== MARKETS_REVIEW_SNAPSHOT_POINTER;
     const effectiveWindow = marketsReviewEffectiveWindow_(snapshot, operation, filters, window);
     const effectiveScope = marketsReviewSnapshotScope_(operation, filters, effectiveWindow);
     if (!effectiveScope) continue;
-    const state = marketsReviewSnapshotState_(snapshot, operation, filters, effectiveWindow, versions, properties, Date.now(), diagnostic, isPrevious, reviewNpsEnabled);
+    const state = marketsReviewSnapshotState_(snapshot, operation, filters, effectiveWindow, versions, properties, Date.now(), diagnostic, isPrevious);
     if (!state) continue;
     if (state.freshness === 'stale' && !currentSourceTried) {
       const fresh = trySources([sourcePointers[0]], true);
       if (fresh !== undefined) { log(); return fresh; }
     }
     const key = marketsReviewCacheKey_(ss, operation, filters, effectiveWindow,
-      [isNps ? snapshot.npsVersions : snapshot.versions, snapshot.end, snapshot.publishedAt, snapshot.files?.[filters.country], ...(modeKey ? [modeKey] : [])]);
+      [snapshot.versions, snapshot.end, snapshot.publishedAt, snapshot.files?.[filters.country]]);
     let source = 'L1';
     const value = readMarketsWebCache_(key, () => {
       const readStarted = Date.now();
       const shard = readMarketsReviewSnapshotShard_(snapshot, filters.country);
       diagnostic.driveMs = Date.now() - readStarted;
       const entry = shard?.[effectiveScope];
-      const coversWindow = operation === 'nps'
-        ? Array.isArray(entry?.monthly) && entry.start <= effectiveWindow.start && entry.end >= effectiveWindow.end
-        : operation !== 'analytics' || (entry?.window?.start === effectiveWindow.start && entry?.window?.end === effectiveWindow.end);
+      const coversWindow = operation !== 'analytics' || (entry?.window?.start === effectiveWindow.start && entry?.window?.end === effectiveWindow.end);
       if (!entry || !coversWindow) {
         diagnostic.reason = !shard ? 'shard-unavailable' : !entry ? 'scope-unavailable' : 'scope-coverage';
         const requestId = marketsReviewRequestedScope_(operation, filters, effectiveWindow);
@@ -1868,13 +1756,13 @@ function readMarketsReviewCache_(ss, operation, filters, window, builder, timing
         return undefined;
       }
       source = 'snapshot';
-      return operation === 'nps' ? { monthly: entry.monthly.filter(point => point.month.startsWith(filters.year + '-')) } : entry;
+      return entry;
     }, maxParts, timing);
     if (value === undefined) continue;
     if (!snapshotOnly && (state.refreshDue || isPrevious)) {
       timing.refreshQueued = tryQueueMarketsReviewRefresh_(() => isPrevious && effectiveWindow.end === window.end
-        ? queueMarketsReviewSnapshotRefresh_(filters, window, operation, repair, reviewNpsEnabled)
-        : queueMarketsReviewSnapshotRefresh_(undefined, undefined, operation, false, reviewNpsEnabled));
+        ? queueMarketsReviewSnapshotRefresh_(filters, window, operation, repair)
+        : queueMarketsReviewSnapshotRefresh_(undefined, undefined, operation, false));
     }
     Object.assign(timing, state, { source: source === 'L1' ? 'cache' : 'snapshot',
       cacheSource: source === 'L1' ? source : 'snapshot ' + state.freshness });
@@ -1895,12 +1783,12 @@ function readMarketsReviewCache_(ss, operation, filters, window, builder, timing
     const next = future.length ? Math.min(...future) : 0;
     const retryAfterMs = shared ? 5000 : Math.max(30000, Math.min(300000, next - Date.now()));
     log();
-    return { reviewPending: true, retryAfterMs, reviewNpsEnabled, pendingReason: shared ? 'shared-build' : reason, timing: { ...timing } };
+    return { reviewPending: true, retryAfterMs, pendingReason: shared ? 'shared-build' : reason, timing: { ...timing } };
   };
   // A cold derived calculation is already running (possibly for another user).
   // We tried all compatible fallbacks first: never start a second sheet scan.
   if (timing.sharedBuildPending && !snapshotOnly) return pending(true);
-  const key = marketsReviewCacheKey_(ss, operation, filters, window, modeKey ? [...versions, modeKey] : versions);
+  const key = marketsReviewCacheKey_(ss, operation, filters, window, versions);
   let source = 'cache', value;
   try { value = readMarketsWebCache_(key, () => {
     source = 'sheet';
@@ -1908,9 +1796,9 @@ function readMarketsReviewCache_(ss, operation, filters, window, builder, timing
     // may use a bounded territorial live read; global and strict reads do not.
     const panelLive = operation === 'analytics' && Boolean(filters.panel) &&
       filters.country !== 'ALL' && !filters.strictFreshness;
-    if (!snapshotOnly && !panelLive && ['analytics', 'nps', 'ranking'].includes(operation) &&
+    if (!snapshotOnly && !panelLive && operation === 'analytics' &&
         (ss.getSheetByName('MARKET_REVIEWS')?.getLastRow() || 0) > 251) {
-      timing.refreshQueued = Boolean(snapshotScope && tryQueueMarketsReviewRefresh_(() => queueMarketsReviewSnapshotRefresh_(filters, window, operation, repair, reviewNpsEnabled)));
+      timing.refreshQueued = Boolean(snapshotScope && tryQueueMarketsReviewRefresh_(() => queueMarketsReviewSnapshotRefresh_(filters, window, operation, repair)));
       log();
       if (!snapshotScope) throw new Error('La consulta de reseñas supera el límite interactivo. Reduce los filtros.');
       throw marketsReviewPendingError_('La vista de reseñas se está publicando. Reintenta en unos minutos.');
@@ -1920,8 +1808,7 @@ function readMarketsReviewCache_(ss, operation, filters, window, builder, timing
     const after = PropertiesService.getScriptProperties().getProperties();
     const currentCatalog = marketsReviewCatalogVersion_(readAppCatalog_(ss));
     const afterRevision = usesAudience ? marketsAudienceCatalog_(ss, true).revision : '';
-    const afterVersions = isNps ? marketsReviewNpsVersions_(after, currentCatalog, afterRevision)
-      : marketsReviewVersions_(after, currentCatalog, undefined, afterRevision);
+    const afterVersions = marketsReviewVersions_(after, currentCatalog, undefined, afterRevision);
     if (JSON.stringify(afterVersions) !== JSON.stringify(versions)) {
       throw marketsReviewPendingError_('Las reseñas cambiaron durante la consulta. Reintenta la selección.');
     }
@@ -1930,16 +1817,16 @@ function readMarketsReviewCache_(ss, operation, filters, window, builder, timing
   }, maxParts, timing, !snapshotOnly); }
   catch (error) {
     if (error.code === 'REVIEW_INDEX_PENDING' && !snapshotOnly && !filters.strictFreshness) {
-      timing.refreshQueued = tryQueueMarketsReviewRefresh_(() => queueMarketsReviewSnapshotRefresh_(filters, window, operation, false, reviewNpsEnabled));
+      timing.refreshQueued = tryQueueMarketsReviewRefresh_(() => queueMarketsReviewSnapshotRefresh_(filters, window, operation, false));
       return pending(false, 'classification');
     }
     if (error.code === 'REVIEW_READ_BUDGET') {
-      timing.refreshQueued = tryQueueMarketsReviewRefresh_(() => queueMarketsReviewSnapshotRefresh_(filters, window, operation, false, reviewNpsEnabled));
+      timing.refreshQueued = tryQueueMarketsReviewRefresh_(() => queueMarketsReviewSnapshotRefresh_(filters, window, operation, false));
       return pending(false, 'read-budget');
     }
     if (error.code !== 'REVIEW_SNAPSHOT_PENDING') throw error;
     if (!snapshotOnly && timing.refreshQueued === undefined) {
-      timing.refreshQueued = tryQueueMarketsReviewRefresh_(() => queueMarketsReviewSnapshotRefresh_(filters, window, operation, repair, reviewNpsEnabled));
+      timing.refreshQueued = tryQueueMarketsReviewRefresh_(() => queueMarketsReviewSnapshotRefresh_(filters, window, operation, repair));
     }
     return pending();
   }
@@ -1957,10 +1844,9 @@ function tryQueueMarketsReviewRefresh_(queue) {
 }
 
 /** Solicitud deduplicada al supervisor existente: sin triggers ni trabajo en RPC. */
-function queueMarketsReviewSnapshotRefresh_(filters, window, operation = 'analytics', repair = false, reviewNpsEnabled = true) {
-  // The caller has already read CONTROL. Never open Sheets under this short lock.
-  // Publication validates the current mode again, including after a concurrent toggle.
-  if (!reviewNpsEnabled && ['nps', 'ranking'].includes(operation)) return false;
+function queueMarketsReviewSnapshotRefresh_(filters, window, operation = 'analytics', repair = false) {
+  // Never open Sheets under this short lock.
+  if (!['analytics', 'page', 'heatmap'].includes(operation)) return false;
   if (filters?.panel) { const { panel, ...scope } = filters; filters = scope; }
   const properties = PropertiesService.getScriptProperties();
   const key = 'MARKETS_REVIEW_MANUAL:publish';
@@ -1970,7 +1856,7 @@ function queueMarketsReviewSnapshotRefresh_(filters, window, operation = 'analyt
     const scope = filters && window && marketsReviewSnapshotScope_(operation, filters, window);
     const id = filters && window && marketsReviewRequestedScope_(operation, filters, window);
     if (scope && id) {
-      const requests = marketsReviewRequestedScopes_(properties, Date.now(), reviewNpsEnabled);
+      const requests = marketsReviewRequestedScopes_(properties, Date.now());
       if (!requests.some(entry => entry.id === id)) {
         requests.push({ id, scope, operation, filters, window, requestedAt: Date.now() });
         properties.setProperty('MARKETS_REVIEW_REQUESTED_SCOPES', JSON.stringify(requests.slice(-8)));
@@ -1983,31 +1869,21 @@ function queueMarketsReviewSnapshotRefresh_(filters, window, operation = 'analyt
 }
 
 /** La TTL física de L1 no determina la vigencia de una publicación. */
-function marketsReviewSnapshotState_(snapshot, operation, filters, window, versions, properties, now = Date.now(), diagnostic = {}, isPrevious = false, reviewNpsEnabled = true) {
+function marketsReviewSnapshotState_(snapshot, operation, filters, window, versions, properties, now = Date.now(), diagnostic = {}, isPrevious = false) {
   const reject = reason => { diagnostic.reason = reason; return null; };
-  const nps = operation === 'nps' || operation === 'ranking';
   if (!snapshot) return reject('missing');
   if (snapshot.schema !== MARKETS_REVIEW_SNAPSHOT_SCHEMA) return reject('schema');
-  if ((nps || (operation === 'analytics' && !filters.year)) && (snapshot.reviewNpsEnabled !== false) !== reviewNpsEnabled) return reject('nps-mode');
-  if (nps && !reviewNpsEnabled) return reject('nps-disabled');
-  if (operation === 'analytics' && !filters.year && !reviewNpsEnabled && !snapshot.hasMonthlyBlockCounts) return reject('block-counts');
-  if ((nps || filters.analysisMonth || filters.inferGeography === 'NO') && !snapshot.hasNpsAttribution) return reject('attribution');
-  if (operation === 'nps' && !snapshot.hasAnnualNps) return reject('annual-nps');
-  if (operation === 'ranking' && !snapshot.hasReviewRanking) return reject('ranking');
-  if ((filters.audience || operation === 'analytics' || operation === 'nps') &&
-      snapshot.audienceVersion !== MARKETS_REVIEW_AUDIENCE_VERSION) return reject('audience');
-  if (operation === 'analytics' && filters.analysisMonth && !filters.segment &&
-      reviewNpsEnabled && !snapshot.hasAllSentimentGaps) return reject('sentiment');
+  if (operation === 'analytics' && !filters.year && !snapshot.analyticsSources && !snapshot.hasMonthlyBlockCounts && !snapshot.hasAllSentimentGaps) return reject('block-counts');
+  if ((filters.analysisMonth || filters.inferGeography === 'NO') && !marketsReviewHasGeographyAttribution_(snapshot)) return reject('attribution');
+  if ((filters.audience || operation === 'analytics') && snapshot.audienceVersion !== MARKETS_REVIEW_AUDIENCE_VERSION) return reject('audience');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(snapshot.end) || snapshot.end < window.end) return reject('date-coverage');
-  const published = nps ? snapshot.npsVersions : snapshot.versions;
+  const published = snapshot.versions;
   if (!Array.isArray(published)) return reject('versions');
-  const scopedVersions = nps && filters.audience && snapshot.audienceRevision
-    ? [...published, [MARKETS_AUDIENCE_SHEET, snapshot.audienceRevision]]
-    : !filters.audience && operation !== 'analytics' ? marketsReviewVersionsWithoutAudience_(published) : published;
+  const scopedVersions = !filters.audience && operation !== 'analytics' ? marketsReviewVersionsWithoutAudience_(published) : published;
   if (JSON.stringify(scopedVersions.slice(1)) !== JSON.stringify(versions.slice(1))) return reject('versions');
   const today = marketsReviewWindow_().end;
   const sameVersion = JSON.stringify(scopedVersions) === JSON.stringify(versions);
-  const exactWindow = (operation === 'analytics' && (filters.analysisMonth || filters.year)) || operation === 'nps' || operation === 'ranking';
+  const exactWindow = operation === 'analytics' && (filters.analysisMonth || filters.year);
   if (!isPrevious && snapshot.end === today && (exactWindow || snapshot.end === window.end) && sameVersion) {
     return { freshness: 'fresh', publishedAt: snapshot.publishedAt || null, asOf: snapshot.end,
       ageSeconds: snapshot.publishedAt ? Math.max(0, (now - Date.parse(snapshot.publishedAt)) / 1000) : null, refreshDue: false };
@@ -2057,22 +1933,11 @@ function marketsReviewNet_(rating) {
     : MARKETS_DEFAULT_REVIEW_SEGMENTS[0].stars.includes(rating) ? -1 : 0;
 }
 
-function reviewBalancePoints_(stats) {
-  return 100 * (stats.promoters - stats.detractors) / stats.total;
-}
-
 function countMarketsReviewSentiment_(point, row) {
   point.total++;
   const score = marketsReviewNet_(row.rating);
   point.promoters += Number(score === 1);
   point.detractors += Number(score === -1);
-}
-
-function countMarketsReviewNps_(point, row) {
-  countMarketsReviewSentiment_(point, row);
-  if (point.assignedGeography !== undefined) {
-    point.assignedGeography += Number(marketsReviewHasAssignedGeography_(row));
-  }
 }
 
 function marketsReviewHasAssignedGeography_(row) {
@@ -2085,7 +1950,118 @@ function marketsReviewWithoutAssignedGeography_(row) {
     attributionMethod: row.storefronts?.length > 1 ? 'multi_storefront_ambiguous' : 'no_evidence' };
 }
 
-function summarizeMarketsReviewAnalytics_(rows, topics, filters, window, annual = window, reviewNpsEnabled = true, monthlyOnly = false) {
+/** Captured reviews, not the stores' cumulative rating counters. The publisher
+ * already deduplicates reviews by store identity and resolves their geography.
+ * Store only aggregated counts: no text, authors, review identifiers or URLs.
+ */
+function buildMarketsMonthlyReviewMix_(rows, start, end) {
+  const groups = new Map(), platforms = new Set(['iOS', 'Android', 'Huawei']);
+  const countries = new Set(MARKETS_WEB.countryCodes);
+  for (const row of rows) {
+    const country = row.countries?.length === 1 ? row.countries[0] : '';
+    if (!countries.has(country) || !platforms.has(row.platform) ||
+        !Number.isInteger(row.rating) || row.rating < 1 || row.rating > 5 ||
+        typeof row.date !== 'string' || row.date < start || row.date > end) continue;
+    // Use the canonical entity names of the published review model. For a
+    // multi-country shared listing, do not attach a different country's app.
+    const knownEntities = [...new Set(row.entities || [])];
+    const localEntities = (row.listings || []).filter(listing => listing.country === country).map(listing => listing.entity);
+    const entities = localEntities.length ? localEntities :
+      (!row.listings?.length || (marketsReviewHasAssignedGeography_(row) && knownEntities.length === 1)) ? knownEntities : [];
+    const month = row.date.slice(0, 7);
+    const bei = Number(matchesMarketsReviewAudience_('BEI', row));
+    const inferred = Number(marketsReviewHasAssignedGeography_(row));
+    const segment = marketsReviewNet_(row.rating);
+    for (const entity of new Set(entities)) {
+      if (typeof entity !== 'string' || !entity) continue;
+      const dimensions = [country, row.platform, entity, month, bei, inferred];
+      const key = JSON.stringify(dimensions);
+      let point = groups.get(key);
+      if (!point) { point = [...dimensions, 0, 0, 0]; groups.set(key, point); }
+      point[segment === 1 ? 6 : segment === 0 ? 7 : 8]++;
+    }
+  }
+  return { schema: 1, start, end, groups: [...groups.values()] };
+}
+
+/** Round each segment's actual share independently. Counts are exact; rounded
+ * percentages need not sum to 100. Only promoters and detractors show chips. */
+function marketsMonthlyReviewMixPercentages_(counts) {
+  const total = counts.reduce((sum, count) => sum + count, 0);
+  return total ? counts.map(count => Math.round(100 * count / total)) : null;
+}
+
+function selectMarketsMonthlyReviewMix_(mix, filters, window) {
+  if (mix?.schema !== 1 || !Array.isArray(mix.groups) || !/^\d{4}-\d{2}-\d{2}$/.test(mix.start || '') ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(mix.end || '') || mix.start > mix.end) return null;
+  const points = new Map();
+  const startMonth = window.start.slice(0, 7), endMonth = filters.analysisMonth;
+  for (const group of mix.groups) {
+    if (!Array.isArray(group) || group.length !== 9) return null;
+    const [country, platform, entity, month, bei, inferred, promoters, neutral, detractors] = group;
+    if (![0, 1].includes(bei) || ![0, 1].includes(inferred) ||
+        ![promoters, neutral, detractors].every(n => Number.isSafeInteger(n) && n >= 0)) return null;
+    if (entity !== filters.entity || (filters.country !== 'ALL' && country !== filters.country) ||
+        (filters.platform !== 'ALL' && platform !== filters.platform) || (filters.audience && !bei) ||
+        (filters.inferGeography === 'NO' && inferred) || month < startMonth || month > endMonth ||
+        month + '-01' < mix.start || month > mix.end.slice(0, 7)) continue;
+    const key = JSON.stringify([country, platform, month]);
+    let point = points.get(key);
+    if (!point) { point = { country, platform, month, promoters: 0, neutral: 0, detractors: 0 }; points.set(key, point); }
+    point.promoters += promoters; point.neutral += neutral; point.detractors += detractors;
+  }
+  return [...points.values()].flatMap(point => {
+    const counts = [point.promoters, point.neutral, point.detractors];
+    const total = counts.reduce((sum, count) => sum + count, 0);
+    const percentages = marketsMonthlyReviewMixPercentages_(counts);
+    return percentages ? [{ ...point, total, percentages }] : [];
+  });
+}
+
+/** Use the existing monthly analytics RPC and prefetch. Read only the small
+ * published shard; the cache identity is tied to its immutable publication.
+ * Unavailable/corrupt mix never blocks ratings or the other review panels.
+ */
+function readMarketsMonthlyReviewMix_(ss, filters, window, timing, snapshotOnly = false, properties = null) {
+  if (!properties || !timing.reviewContract || !filters.analysisMonth || !filters.entity || filters.entity === 'ALL' || filters.country === 'UNKNOWN') return null;
+  try {
+    const today = marketsReviewWindow_().end;
+    for (const pointer of [MARKETS_REVIEW_SNAPSHOT_POINTER, 'MARKETS_REVIEW_SNAPSHOT_PREVIOUS']) {
+      const snapshot = safeJsonParse_(properties[pointer] || 'null');
+      if (!snapshot?.hasMonthlyReviewMix || !snapshot.files?.MIX ||
+          snapshot.schema !== MARKETS_REVIEW_SNAPSHOT_SCHEMA || snapshot.audienceVersion !== MARKETS_REVIEW_AUDIENCE_VERSION ||
+          !Array.isArray(snapshot.versions) || !/^\d{4}-\d{2}-\d{2}$/.test(snapshot.end) || snapshot.end > today ||
+          timing.reviewContract !== marketsReviewDigest_(['analytics', snapshot.versions.slice(1)])) continue;
+      const fresh = pointer === MARKETS_REVIEW_SNAPSHOT_POINTER && snapshot.end === today &&
+        snapshot.versions[0] === (properties.MARKETS_REVIEWS_GENERATION || '');
+      const age = (Date.now() - Date.parse(snapshot.publishedAt)) / 1000;
+      const maxAge = marketsReviewStaleMaxSeconds_(properties.MARKETS_REVIEW_STALE_MAX_SECONDS);
+      if (!Number.isFinite(age) || age < 0 || (!fresh && (filters.strictFreshness || age > maxAge))) continue;
+      const key = 'market-review-mix:' + marketsReviewDigest_([ss.getId(), snapshot.publishedAt, snapshot.files.MIX]);
+      let fromCache = true;
+      const mixTiming = {};
+      const mix = readMarketsWebCache_(key, () => {
+        fromCache = false;
+        const value = readMarketsReviewSnapshotShard_(snapshot, 'MIX')?.['voice:MIX'];
+        return value?.schema === 1 && value.end === snapshot.end && Array.isArray(value.groups) ? value : undefined;
+      }, 6, mixTiming, !snapshotOnly);
+      if (!mix) {
+        if (!snapshotOnly && !mixTiming.sharedBuildPending && pointer === MARKETS_REVIEW_SNAPSHOT_POINTER) tryQueueMarketsReviewRefresh_(() => queueMarketsReviewSnapshotRefresh_(undefined, undefined, 'analytics', true));
+        continue;
+      }
+      const points = selectMarketsMonthlyReviewMix_(mix, filters, window);
+      if (points === null) {
+        if (!snapshotOnly && pointer === MARKETS_REVIEW_SNAPSHOT_POINTER) tryQueueMarketsReviewRefresh_(() => queueMarketsReviewSnapshotRefresh_(undefined, undefined, 'analytics', true));
+        continue;
+      }
+      return { asOf: snapshot.end, start: mix.start, freshness: fresh ? 'fresh' : 'stale', ageSeconds: age, staleMaxSeconds: maxAge, points,
+        cacheSource: fromCache ? 'L1' : 'snapshot' };
+    }
+  } catch (error) { console.warn('Distribución de reseñas no disponible: ' + String(error?.message || error)); }
+  return null;
+}
+
+function summarizeMarketsReviewAnalytics_(rows, topics, filters, window, annual = window, monthlyOnly = false) {
   const segment = MARKETS_DEFAULT_REVIEW_SEGMENTS.find(group => group.id === filters.segment);
   if (filters.segment && !segment) throw new Error('Segmento de comentarios desconocido.');
   const visible = rows.filter(row => row.date >= window.start && row.date <= window.end);
@@ -2095,7 +2071,6 @@ function summarizeMarketsReviewAnalytics_(rows, topics, filters, window, annual 
     return blocks.length ? blocks : ['general'];
   };
   const groups = new Map();
-  const monthly = new Map();
   const entity = filters.entity || MARKETS_REVIEW_ENTITY;
   const matchesEntity = row => entity === 'ALL' || row.entities.includes(entity);
   const monthlyRows = filters.analysisMonth ? visible.filter(matchesEntity) : visible;
@@ -2111,60 +2086,22 @@ function summarizeMarketsReviewAnalytics_(rows, topics, filters, window, annual 
       groups.set(entity, group);
     }
   }
-  const geographyMonths = new Map();
-  function countMonthly(points, dimensions, row) {
-    const key = JSON.stringify(dimensions);
-    const point = points.get(key) || { total: 0, promoters: 0, detractors: 0,
-      ...(filters.analysisMonth ? { assignedGeography: 0 } : {}) };
-    countMarketsReviewNps_(point, row);
-    points.set(key, point);
-  }
-  if (reviewNpsEnabled) for (const row of monthlyRows) {
-    const month = row.date.slice(0, 7);
-    for (const entityName of row.entities) {
-      if ((filters.analysisMonth || filters.year) && entity !== 'ALL' && entityName !== entity) continue;
-      countMonthly(monthly, [entityName, month], row);
-    }
-    if (filters.analysisMonth && row.countries?.length === 1) {
-      countMonthly(geographyMonths, [row.countries[0], month], row);
-    }
-  }
-  const monthlyPoints = [...monthly].map(([key, point]) => {
-    const [entityName, month] = JSON.parse(key);
-    return { entity: entityName, month, ...point, balance: reviewBalancePoints_(point) };
-  });
-  const base = { total: 0, promoters: 0, detractors: 0 };
-  const previousEnd = shiftReviewDay_(window.recent, -1);
-  const baseStart = filters.analysisMonth ? previousEnd.slice(0, 7) + '-01' : window.start;
-  const current = { total: 0, promoters: 0, detractors: 0 };
   const recent = [], recentBlocks = new Map();
   for (const row of filters.year ? [] : local) {
-    if (row.date < window.recent) {
-      if (reviewNpsEnabled && row.date >= baseStart) countMarketsReviewNps_(base, row);
-      continue;
-    }
-    if (reviewNpsEnabled && filters.analysisMonth) countMarketsReviewNps_(current, row);
+    if (row.date < window.recent) continue;
     if (filters.analysisMonth && segment && !segment.stars.includes(row.rating)) continue;
     recent.push(row);
     for (const id of blocksOf(row)) {
       if (!recentBlocks.has(id)) recentBlocks.set(id, { total: 0, promoters: 0, detractors: 0,
         ...(filters.analysisMonth ? { assignedGeography: 0 } : {}) });
       const stats = recentBlocks.get(id);
-      if (reviewNpsEnabled) countMarketsReviewNps_(stats, row);
-      else {
-        countMarketsReviewSentiment_(stats, row);
-        if (stats.assignedGeography !== undefined) stats.assignedGeography += Number(marketsReviewHasAssignedGeography_(row));
-      }
+      countMarketsReviewSentiment_(stats, row);
+      if (stats.assignedGeography !== undefined) stats.assignedGeography += Number(marketsReviewHasAssignedGeography_(row));
     }
   }
-  const baseline = reviewNpsEnabled && base.total ? { ...base, balance: reviewBalancePoints_(base), start: baseStart,
-    end: previousEnd } : null;
-  const deltas = [...recentBlocks].map(([id, stats]) => {
-    const common = { id, label: topics[id], ...stats, weight: 100 * stats.total / recent.length };
-    if (!reviewNpsEnabled) return { ...common, neutral: stats.total - stats.promoters - stats.detractors };
-    const balance = reviewBalancePoints_(stats);
-    return { ...common, balance, gap: baseline ? balance - baseline.balance : null };
-  }).sort((a, b) => (reviewNpsEnabled ? a.gap - b.gap : b.total - a.total) || a.label.localeCompare(b.label));
+  const deltas = [...recentBlocks].map(([id, stats]) => ({ id, label: topics[id], ...stats,
+    weight: 100 * stats.total / recent.length, neutral: stats.total - stats.promoters - stats.detractors
+  })).sort((a, b) => b.total - a.total || a.label.localeCompare(b.label));
   const examples = [];
   const used = new Set();
   for (const block of ['general', ...deltas.filter(item => item.id !== 'general').slice(0, 3).map(item => item.id)]) {
@@ -2175,20 +2112,11 @@ function summarizeMarketsReviewAnalytics_(rows, topics, filters, window, annual 
   }
   const leading = [...blockTotals].filter(([id]) => id !== 'general')
     .sort(([a, countA], [b, countB]) => countB - countA || a.localeCompare(b))[0];
-  return { window, topics, examples, reviewNpsEnabled, total: selected.length, leadingBlock: leading ? { id: leading[0], count: leading[1] } : null,
+  return { window, topics, examples, total: selected.length, leadingBlock: leading ? { id: leading[0], count: leading[1] } : null,
     annual: monthlyOnly ? null : summarizeAnnualMarketsReviews_(rows, entity, annual, Boolean(filters.year)),
     entities: [...groups.values()].sort((a, b) => Number(b.label === 'BBVA Empresas') - Number(a.label === 'BBVA Empresas') ||
       b.total - a.total || a.label.localeCompare(b.label)), entityOptions: [...new Set(visible.flatMap(row => row.entities))].sort(),
-    monthlyEntityOptions: [...new Set(monthlyPoints.map(point => point.entity))].sort(),
-    monthly: monthlyPoints,
-    ...(reviewNpsEnabled && filters.analysisMonth ? { monthlyByGeography: [...geographyMonths].map(([key, point]) => {
-      const [country, month] = JSON.parse(key);
-      return { country, month, ...point, balance: reviewBalancePoints_(point) };
-    }) } : {}),
-    ...(reviewNpsEnabled && filters.analysisMonth ? { nps: { start: window.recent, end: window.end, current: current.total ? reviewBalancePoints_(current) : null,
-      previous: baseline?.balance ?? null, previousStart: baseStart, previousEnd,
-      delta: current.total && baseline ? reviewBalancePoints_(current) - baseline.balance : null } } : {}),
-    deltas, baseline, recentTotal: recent.length };
+    deltas, recentTotal: recent.length };
 }
 
 

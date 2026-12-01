@@ -378,7 +378,7 @@ test("modular client JavaScript compiles and Index composes every layer", () => 
   assert.match(evolutionMarkup, /id="evolution-filters"[\s\S]*name="audience"[\s\S]*name="inferGeography"[\s\S]*<\/form>/);
   assert.match(evolutionMarkup, /id="monthly-matrix"[\s\S]*id="review-deltas"[\s\S]*id="review-examples"/);
   assert.match(analyticsMarkup, /class="annual-chart-layout">\s*<div id="annual-chart"[^>]*><\/div>\s*<aside id="annual-series"[^>]*><\/aside>/);
-  assert.match(analyticsMarkup, /id="review-heatmap"[\s\S]*id="analytics-entity"[\s\S]*id="annual-chart"[\s\S]*id="annual-nps-chart"[\s\S]*id="review-annual"/);
+  assert.match(analyticsMarkup, /id="review-heatmap"[\s\S]*id="analytics-entity"[\s\S]*id="annual-chart"[\s\S]*id="review-annual"/);
   const charts = fs.readFileSync(new URL("../src/Charts.html", import.meta.url), "utf8");
   assert.match(charts, /class="rating-bar-metric"/);
   assert.match(charts, /<\/span><b aria-label="Rating/);
@@ -687,10 +687,10 @@ test("new-review impact never blends Android, iOS or Huawei and deduplicates a s
 
   const app = fs.readFileSync(new URL("../src/App.html", import.meta.url), "utf8");
   const render = app.slice(app.indexOf("    let monthlyVoiceCache;"),app.indexOf("    const benchmarkModels"));
-  const elements = {"monthly-matrix-meta":{},"monthly-matrix":{},"monthly-shared-note":{classList:{add(){},toggle(){}}}};
+  const elements = {"monthly-matrix-meta":{},"monthly-matrix":{},"monthly-shared-note":{classList:{add(){},toggle(){}}},"monthly-mix-note":{classList:{add(){},toggle(){}}}};
   let sheet;
   Object.assign(browser,{
-    state:{country:"ES",snapshot,trends}, reviewNpsEnabled:false, monthlyFilters:{inferGeography:"YES"},
+    state:{country:"ES",snapshot,trends}, monthlyReviewMix:null, monthlyFilters:{inferGeography:"YES"}, exportSheets:{evolution:new Map()}, monthlyReviewScope:()=>({}),
     D:browser.MarketsDomain, $:id=>elements[id], selection:()=>({country:browser.state.country,platform:"ALL"}),
     fmt:value=>String(value), integer:value=>String(value), compactInteger:value=>String(value), signed:value=>String(value),
     translate:String, countryLabel:String, monthLabel:String, reviewFilterLabel:(_key,value)=>value,
@@ -851,7 +851,7 @@ test("Spanish review labels use reseñas in the UI, charts, exports and communic
   }
   const app = fs.readFileSync(new URL("../src/App.html", import.meta.url), "utf8");
   assert.match(app, /"Reseñas del año seleccionado":\["Reviews from the selected year"/);
-  assert.match(app, /setExportSheet\("evolution","NPS de reseñas"/);
+  assert.match(app, /setExportSheet\("evolution","Voz nueva mes a mes"/);
 });
 
 test("doGet opens the dashboard for authenticated newsletter access and overlays verified votes", () => {
@@ -1020,7 +1020,7 @@ test("the useful reviews heading follows the year and language selected in annua
   assert.match(source, /annual\.topHelpful\.length\?[^\n]+<h4>\$\{U\.esc\(helpfulTitle\)\}<\/h4>/);
 });
 
-test("monthly review headings follow the applied month, language and NPS mode", () => {
+test("monthly review headings follow the applied month and language", () => {
   const source = fs.readFileSync(new URL("../src/App.html", import.meta.url), "utf8");
   const translations = source.slice(source.indexOf("    const interfaceCopy="), source.indexOf("    const originalCopy="));
   const helper = source.slice(source.indexOf("    function renderMonthlyReviewTitles("), source.indexOf("    async function loadMonthlyReviews("));
@@ -1031,7 +1031,7 @@ test("monthly review headings follow the applied month, language and NPS mode", 
   });
   vm.runInContext(translations + helper + `
     globalThis.titles=(month,language,enabled)=>{
-      appLanguage=language;reviewNpsEnabled=enabled;renderMonthlyReviewTitles(month);
+      appLanguage=language;renderMonthlyReviewTitles(month);
       return [$("review-gap-title").textContent,$("review-examples-title").textContent];
     };`, runtime);
   const titles = (month, language = "es", enabled = false) => Array.from(runtime.titles(month,language,enabled));
@@ -1040,14 +1040,12 @@ test("monthly review headings follow the applied month, language and NPS mode", 
   assert.deepEqual(titles("2026-11"), current);
   assert.deepEqual(titles("2026-09"), ["Variaciones de los bloques funcionales en septiembre de 2026", "Ejemplos de reseñas, de las variaciones identificadas, de septiembre de 2026"]);
   assert.deepEqual(titles("2025-11"), ["Variaciones de los bloques funcionales en noviembre de 2025", "Ejemplos de reseñas, de las variaciones identificadas, de noviembre de 2025"]);
-  assert.deepEqual(titles("2026-09", "es", true), ["Brecha de NPS por bloque", "Ejemplos de reseñas, de las variaciones identificadas, de septiembre de 2026"]);
   assert.deepEqual(titles("2026-11", "en"), ["Functional block changes this month", "Review examples of the changes identified this month"]);
   assert.deepEqual(titles("2026-09", "en"), ["Functional block changes in September 2026", "Review examples of the changes identified in September 2026"]);
   assert.deepEqual(titles("2026-11", "tr"), ["Bu ayın işlev grubu değişimleri", "Bu ay belirlenen değişimlere ilişkin yorum örnekleri"]);
   assert.deepEqual(titles("2026-09", "tr"), ["Eylül 2026 dönemindeki işlev grubu değişimleri", "Eylül 2026 döneminde belirlenen değişimlere ilişkin yorum örnekleri"]);
   assert.deepEqual(titles("2026-11"), current);
   assert.match(source, /async function loadMonthlyReviews\(period\)\{[\s\S]*?renderMonthlyReviewTitles\(analysisMonth,current\);[\s\S]*?if\(key===monthlyReviewKey/);
-  assert.match(source, /function applyReviewNpsMode\(enabled,rerender=true\)\{[\s\S]*?renderMonthlyReviewTitles\(state\.periodYear&&state\.periodMonth\?/);
   const index = fs.readFileSync(new URL("../src/Index.html", import.meta.url), "utf8");
   assert.ok(index.includes(`id="review-examples-title">${current[1]}</h3>`));
 });
@@ -1069,7 +1067,7 @@ test("monthly gaps use the same column definitions for the table and workbook", 
     source.indexOf("    function renderReviewGaps(")) + "reviewGapColumns", { integer: String, fmt: String, signed: String });
   const gap = { label: "Generalista", weight: 100, total: 4, assignedGeography: 3, detractors: 0, promoters: 4, balance: 100, gap: 105 };
   assert.equal(columns[3].label, "Geografía inferida o validada");
-  assert.deepEqual(Array.from(columns, column => column.value(gap)), ["Generalista", 100, 4, 3, 0, 100, 0, 100, 105]);
+  assert.deepEqual(Array.from(columns, column => column.value(gap)), ["Generalista", 100, 4, 3, 0]);
   assert.match(source, /reviewGapColumns\.map\(column=>column\.label\),data\.deltas\.map\(row=>reviewGapColumns\.map\(column=>column\.value\(row\)\)\)/);
 });
 
