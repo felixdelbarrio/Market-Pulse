@@ -507,3 +507,105 @@ test('library metadata uses the numbered version pinned in the manifest', () => 
   assert.equal(vm.runInContext('MARKETS_REVIEW_LIBRARY_VERSION', runtime()), library.version);
   assert.equal(library.developmentMode, false);
 });
+
+function featuredNewsletterFixture() {
+  const api = runtime({
+    trimString_: value => String(value ?? '').trim(), safeJsonParse_: JSON.parse,
+    escapeMarketsAlertHtml_: value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
+    marketsAlertScopeMatches_: (preferences, row) => preferences.countries.includes(row.countryCode) && preferences.platforms.includes(row.platform),
+    MARKETS_CONFIG: { timeZone: 'Europe/Madrid' }, MARKETS_WEB: { countryCodes: ['MX', 'TR'] }
+  });
+  vm.runInContext(fs.readFileSync(new URL('../src/56_Newsletter.gs', import.meta.url), 'utf8'), api);
+  const catalog = ['MX', 'TR'].map(countryCode => ({ appKey: 'ANDROID|' + countryCode + '|BBVA',
+    platform: 'Android', countryCode, packageName: 'example.' + countryCode.toLowerCase(), isBbva: true, appName: 'BBVA' }));
+  const row = (key, country, votes, date = '2026-11-19') => {
+    const app = catalog.find(app => app.countryCode === country);
+    return [key, app.appKey, country, 'Android', app.packageName, key, date, 3, '1.0', 'Title ' + key,
+      'Original ' + key, 'Español ' + key, 'English ' + key, 'Türkçe ' + key, '2026-11-30',
+      JSON.stringify({ helpful: votes, reply: 'Reply ' + key, replyAuthor: 'BBVA', replyTranslations: { es: 'Respuesta ' + key } })];
+  };
+  const rows = Array.from({ length: 401 }, (_, i) => row('filler-' + i, 'MX', 0));
+  const cases = [[0, 'mx4', 'MX', 4], [80, 'tr35', 'TR', 35], [160, 'mx9', 'MX', 9],
+    [240, 'tr11', 'TR', 11], [320, 'mx8', 'MX', 8], [400, 'mx1', 'MX', 1]];
+  for (const [i, key, country, votes] of cases) rows[i] = row(key, country, votes);
+  rows[200] = row('old', 'MX', 100, '2026-10-19');
+  const reads = [], cache = new Map(), props = { MARKETS_REVIEWS_GENERATION: 'g1' };
+  const sheet = { getLastRow: () => rows.length + 1, getRange: (start, column, count, width) => ({
+    getValues: () => { reads.push({ start, column, count, width });
+      return rows.slice(start - 2, start - 2 + count).map(row => row.slice(column - 1, column - 1 + width)); }
+  }) };
+  const ss = { getId: () => 'featured-fixture', getSheetByName: name => name === 'MARKET_REVIEWS' ? sheet : null };
+  Object.assign(api, {
+    marketsReviewSheet_: () => sheet, marketsReviewWidth_: () => 16, marketsReviewDigest_: JSON.stringify,
+    PropertiesService: { getScriptProperties: () => ({ getProperties: () => ({ ...props }) }) },
+    readMarketsWebCache_: (key, build) => { if (!cache.has(key)) cache.set(key, build()); return cache.get(key); }
+  });
+  return { api, catalog, ss, rows, reads, cache, props };
+}
+
+test('featured live query hydrates sparse metadata rows after selection and bounds full-width reads', () => {
+  const { api, catalog, ss, reads } = featuredNewsletterFixture();
+  const result = api.loadMarketsNewsletterFeatured_(ss, catalog, '2026-11');
+  assert.deepEqual(Array.from(result, row => row.key), ['tr35', 'tr11', 'mx9', 'mx8', 'mx4']);
+  for (const row of result) {
+    assert.equal(row.original, 'Original ' + row.key);
+    assert.equal(row.translations.es, 'Español ' + row.key);
+    assert.equal(row.translations.tr, 'Türkçe ' + row.key);
+    assert.equal(row.title, 'Title ' + row.key);
+    assert.equal(row.reply, 'Respuesta ' + row.key);
+    assert.equal(row.capturedAt, '2026-11-30');
+  }
+  assert.deepEqual(reads.slice(0, 2).map(({ column, count, width }) => [column, count, width]), [[1, 401, 8], [16, 401, 1]]);
+  const wide = reads.filter(read => read.width === 16);
+  assert.equal(wide.reduce((total, read) => total + read.count, 0), 5, 'only hydrate the five selected rows, not their intervening gaps');
+  const preferences = { countries: ['MX', 'TR'], platforms: ['Android'] };
+  const model = { language: 'es', featuredReviews: api.selectMarketsNewsletterFeatured_(result, preferences) };
+  for (const [country, key] of [['MX', 'mx9'], ['TR', 'tr35']]) {
+    const html = api.renderMarketsNewsletterFeatured_(model, country);
+    assert.ok(html.includes('Español ' + key));
+    assert.ok(html.includes('Respuesta ' + key));
+    assert.ok(html.indexOf('Español ' + key) < html.indexOf('Respuesta ' + key));
+  }
+  const plain = api.marketsNewsletterFeaturedPlain_(model);
+  assert.ok(plain.includes('Español mx9') && plain.includes('Respuesta mx9'));
+  const full = api.queryMarketsReviews_(ss, { country: 'ALL', platform: 'ALL', app: 'BBVA Empresas',
+    deferBlocks: true, sort: 'HELPFUL', helpfulLimit: 3, fullRead: true }, { start: '2026-11-01', end: '2026-11-30' }, true, catalog);
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), JSON.parse(JSON.stringify(full)));
+});
+
+test('featured cache ignores the old key, rejects incomplete snapshots and reuses complete snapshots', () => {
+  const { api, catalog, ss, reads, cache, props } = featuredNewsletterFixture();
+  const period = '2026-11', versions = api.marketsReviewVersions_(props, api.marketsReviewCatalogVersion_(catalog));
+  const oldKey = api.marketsReviewCacheKey_(ss, 'newsletter-featured', { period }, {}, versions);
+  cache.set(oldKey, [{ key: 'old-cache', reply: 'Missing original' }]);
+  props.MARKETS_REVIEW_SNAPSHOT_POINTER = JSON.stringify({ schema: 15, versions });
+  let snapshotRows = [{ key: 'broken-snapshot', reply: 'Missing original' }];
+  api.readMarketsReviewSnapshotShard_ = () => ({ ['featured:ALL:' + period]: snapshotRows });
+  const loaded = api.loadMarketsNewsletterFeatured_(ss, catalog, period);
+  assert.ok(loaded.every(row => row.original));
+  assert.ok(reads.length > 0);
+  reads.length = 0;
+  assert.equal(api.loadMarketsNewsletterFeatured_(ss, catalog, period), loaded);
+  assert.equal(reads.length, 0, 'cache hit requires no Sheet read');
+  cache.clear(); snapshotRows = loaded;
+  assert.equal(api.loadMarketsNewsletterFeatured_(ss, catalog, period), loaded);
+  assert.equal(reads.length, 0, 'a valid snapshot requires no Sheet read');
+});
+
+test('featured rendering preserves original text, title-only reviews and explicit missing text in every language', () => {
+  const { api } = featuredNewsletterFixture();
+  const common = { app: 'BBVA', platform: 'Android', rating: 4, date: '2026-11-19', helpful: 4, reply: 'Bank reply' };
+  const rows = [{ ...common, original: 'Original <customer>', translations: { es: '  ', en: 'English review', tr: 'Türkçe yorum' } },
+    { ...common, title: 'Title only', original: '' }, { ...common, original: '  ' }];
+  for (const [language, body, missing] of [['es', 'Original <customer>', 'Texto de la reseña no disponible.'],
+    ['en', 'English review', 'Review text unavailable.'], ['tr', 'Türkçe yorum', 'Yorum metni mevcut değil.']]) {
+    const model = { language, featuredReviews: { MX: rows } };
+    const html = api.renderMarketsNewsletterFeatured_(model, 'MX'), plain = api.marketsNewsletterFeaturedPlain_(model);
+    assert.ok(html.includes(api.escapeMarketsAlertHtml_(body)) && plain.includes(body));
+    assert.ok(html.includes('Title only') && plain.includes('Title only'));
+    assert.equal(html.split(missing).length - 1, 1);
+    assert.equal(plain.split(missing).length - 1, 1);
+    assert.ok(html.includes('Bank reply') && plain.includes('Bank reply'));
+    assert.ok(!html.includes('<customer>'));
+  }
+});

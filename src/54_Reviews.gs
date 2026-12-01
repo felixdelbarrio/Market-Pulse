@@ -858,9 +858,16 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
     const hydrateStarted = Date.now();
     for (const [group, columns] of groups) {
       budget();
+      // HELPFUL reads metadata separately: assigning column 16 creates a sparse
+      // row whose length does not prove that the intervening text was loaded.
       // Geo approvals may already have supplied the complete row.
-      const missing = group.filter(candidate => candidate.row.length < columns);
-      if (missing.length && !hydrateMarketsReviewPage_(sheet, columns, missing, rangeOptions)) {
+      const missing = group.filter(candidate => candidate.row.length < columns ||
+        (columns > indexWidth && !Object.hasOwn(candidate.row, indexWidth)));
+      // The featured query has at most three candidates per country/platform.
+      // Do not bridge large gaps in the sheet just to read those few records.
+      const hydrateOptions = filters.sort === 'HELPFUL' && filters.helpfulLimit && !filters.deadline
+        ? { maxRanges: missing.length, timing: filters.timing } : rangeOptions;
+      if (missing.length && !hydrateMarketsReviewPage_(sheet, columns, missing, hydrateOptions)) {
         if (filters.deadline) throw marketsReviewPendingError_('Las reseñas cambiaron durante la consulta. Reintenta la selección.');
         return queryMarketsReviews_(ss, { ...filters, fullRead: true }, window, includeTranslations, apps,
           paging && { ...paging, fullRead: true });
