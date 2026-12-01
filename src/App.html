@@ -2786,23 +2786,15 @@
           job?.retryAt>Date.now()?"Reintento pendiente":job?.queuedAt?"En cola":
           job?.complete?(job.ready?"Refresco pendiente":"Completado"):
           Number.isInteger(job?.done)?"Pendiente de continuación":job?.scheduled===false?"Programado":waiting(job);
-        const extraFindings=audit?[
-          [audit.conflicts,"discrepancias"],[audit.duplicates,"claves duplicadas"],
-          ...(platform==="Android"?[[audit.missingStorefront,"sin registro del escaparate"]]:[]),
-          [audit.invalidMetadata,"metadatos inválidos"],[audit.rejected,"entradas no interpretadas"],
-          [audit.paginationWarnings,"avisos de paginación"],[audit.failedListings,"fichas no accesibles tras reintentos"]
-        ].filter(([value])=>value>0).map(([value,label])=>`${integer(value)} ${label}`).join(" · "):"";
-        const findings=audit?[
-          `${integer(audit.checked)} observaciones · ${integer(audit.matched)} localizadas`,
-          `${integer(audit.missing)} no persistidas · ${integer(audit.outdated)} desactualizadas`,
-          extraFindings,
-          ...(job.lastStorefront?[`Último escaparate: ${job.lastStorefront.appKey} · ${job.lastStorefront.country} · ${integer(job.lastStorefront.storefrontMatched)}/${integer(job.lastStorefront.checked)} observaciones conciliadas en el escaparate · ${job.lastStorefront.completeWindow?"Fin del recorrido devuelto":"Ventana parcial"}`]:[]),
-          [`Ventana: hasta ${job.windowPages} páginas/ficha`,audit.limitedListings?`${integer(audit.limitedListings)} fichas con más páginas`:"",audit.emptyPages?`${integer(audit.emptyPages)} páginas vacías`:""].filter(Boolean).join(" · "),
-          ...(job.lastFinding?[`Último hallazgo: ${job.lastFinding.appKey} · ${job.lastFinding.country} · ${dateTimeLabel(job.lastFinding.checkedAt)}${job.lastFinding.firstAffectedMonth?` · ${job.lastFinding.firstAffectedMonth}${job.lastFinding.lastAffectedMonth!==job.lastFinding.firstAffectedMonth?" – "+job.lastFinding.lastAffectedMonth:""}`:""}`]:[])
-        ].filter(Boolean).join(" | "):"Auditoría aún no ejecutada";
+        const auditSummary=audit?[
+          `${integer(audit.matched||0)}/${integer(audit.checked||0)} observaciones localizadas`,
+          `${integer(audit.missing||0)} no persistidas · ${integer(audit.outdated||0)} desactualizadas`,
+          [audit.paginationWarnings?`${integer(audit.paginationWarnings)} avisos de paginación`:"",audit.failedListings?`${integer(audit.failedListings)} fichas fallidas`:""].filter(Boolean).join(" · "),
+          ["conflicts","duplicates","missingStorefront","invalidMetadata","rejected"].some(key=>audit[key]>0)?"Otros hallazgos · ver auditoría":""
+        ].filter(Boolean):[];
         return {id,priority:6,group:"Mantenimiento y backup",name:`Refresco de metadatos ${platform}`,...job,
           status:status==="Completado"?(audit?(audit.failedListings?"Recorrido parcial · revisar":warnings?"Completado con avisos":!audit.checked?"Completado · sin reseñas visibles":"Completado"):"Auditoría pendiente"):status,
-          auditWarning:Boolean(warnings), auditDetail:findings,
+          auditWarning:Boolean(warnings), auditSummary,
           lastSuccessAt:job?.complete&&audit&&!audit.failedListings?job.updatedAt:undefined,
           detail:Number.isInteger(job?.pages)||Number.isInteger(job?.done)?`${integer(job.pages||0)} páginas · ${integer(job.updated||0)} reseñas actualizadas`:""};
       };
@@ -2900,7 +2892,7 @@
           ${statusLine("Última ejecución",job.updatedAt)}${statusLine("Solicitud registrada",job.queuedAt)}${statusLine("Último intento del supervisor",job.lastDispatchAt!==job.updatedAt?job.lastDispatchAt:"")}${statusLine("Próximo turno estimado",job.nextTurnAt)}${statusLine("Último envío",job.deliveredAt)}
           ${job.waitingFor?`<p class="small muted">Trabajo activo · ${U.esc(job.waitingFor)}</p>`:""}${statusLine("Último avance",job.lastProgressAt)}${statusLine("Último éxito",job.lastSuccessAt)}
           ${statusLine("Reintento",job.retryAt?new Date(job.retryAt).toISOString():"")}
-          ${job.detail?`<p class="small muted">${U.esc(job.detail)}</p>`:""}${job.auditDetail?`<div class="metadata-audit"><strong>Conciliación de reseñas públicas</strong>${job.auditDetail.split(" | ").map(line=>`<p class="small muted">${U.esc(line)}</p>`).join("")}<p class="small muted">Compara las reseñas visibles en la ventana, no las valoraciones ni el histórico completo. Las no persistidas pueden ser posteriores a la última captura. Los hallazgos no se reparan automáticamente.</p></div>`:""}${job.error?`<p>${U.esc(job.error)}</p>`:""}
+          ${job.detail?`<p class="small muted">${U.esc(job.detail)}</p>`:""}${(job.auditSummary||[]).map(line=>`<p class="small muted">${U.esc(line)}</p>`).join("")}${job.error?`<p>${U.esc(job.error)}</p>`:""}
           ${job.id==="ratings"?`<button id="admin-recovery" class="button" type="button" data-run-job="ratings" ${["En curso","En cola"].includes(status)?"disabled":""}>Solicitar recuperación de ratings</button>`:operations?.owner&&actions[job.id]?`<button class="button" type="button" data-run-job="${job.id}" ${!job.enabled||job.queued||["En curso","En cola"].includes(status)?"disabled":""}>${actions[job.id]}</button>`:""}</article>`;
       };
       const root=$("admin-jobs");
@@ -2944,7 +2936,7 @@
           <label>Zona horaria <input name="timeZone" value="${U.esc(settings.timeZone||system.timeZone)}" required></label>
           <button class="button" type="submit">Guardar</button></fieldset></form>`;
       });
-      const labels={telemetry:"Telemetría",executions:"Ejecuciones",backups:"Backups",captures:"Capturas",alerts:"Alertas",experience:"Incidencias de experiencia"};
+      const labels={telemetry:"Telemetría",executions:"Ejecuciones",backups:"Backups",captures:"Capturas",reconciliation:"Conciliaciones",alerts:"Alertas",experience:"Incidencias de experiencia"};
       const folders=Object.entries(operations.folders||{}).map(([kind,id])=>`<form data-job-action="folder" data-id="${U.esc(kind)}">
         <label>${U.esc(labels[kind])} <input name="folder" value="${U.esc(id)}" required></label>
         <button class="button" type="submit">Guardar</button></form>`);

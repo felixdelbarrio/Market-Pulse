@@ -617,7 +617,7 @@ function marketsAdminReviewOperations_(email) {
     const { state, request, retryAt, pauseUntil, ready, scheduled, lastTurn } =
       marketsReviewMetadataEligibility_(properties, config, id, new Date(now), dispatch);
     // Never expose continuation tokens, source text or review identifiers.
-    const visible = state ? Object.fromEntries(['day', 'done', 'total', 'pages', 'updated', 'updatedAt', 'complete', 'completedDay', 'runningUntil', 'windowPages', 'auditVersion', 'audit', 'lastFinding', 'lastStorefront', 'lastAttemptAt', 'lastProgressAt'].map(field => [field, state[field]])) : {};
+    const visible = state ? Object.fromEntries(['day', 'done', 'total', 'pages', 'updated', 'updatedAt', 'complete', 'completedDay', 'runningUntil', 'auditVersion', 'audit', 'lastAttemptAt', 'lastProgressAt'].map(field => [field, state[field]])) : {};
     return { ...visible, ready, scheduled, queuedAt: request || '', retryAt, pauseUntil,
       lastDispatchAt: lastTurn ? new Date(lastTurn).toISOString() : '' };
   };
