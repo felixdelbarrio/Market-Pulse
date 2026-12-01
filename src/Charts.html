@@ -114,7 +114,7 @@
         const visible=row=>voiceHasData(row,total);
         return metricRow(cells,"Valoraciones del mes","new-count",kind,row=>visible(row)&&finite(row.newReviews),row=>valueText(options.integer(row.newReviews),translate(total?"Valoraciones de las fichas calculables":monthlyVoiceVolumeDetail(row))+(!finite(row.rating)?" · "+translate(reason(row)):"")),row=>row.newReviews,"Valoraciones")+
           metricRow(cells,"Rating medio de las valoraciones del mes","new-rating",kind,row=>finite(row?.rating),(row,previous)=>rating(row.rating,ratingChange(row,previous),translate(total?"Total calculable":confidence(row))),row=>row.rating,"Puntos",ratingChange)+
-          metricRow(cells,"Efecto vs. rating previo","new-effect",kind,row=>visible(row)&&finite(row.impact),row=>valueText(options.signed(row.impact),translate(total?"Media ponderada del efecto de las fichas calculables.":"Diferencia entre la nota del mes y el rating previo de la misma ficha."),tone(row.impact)),row=>row.impact);
+          metricRow(cells,"Brecha vs. rating previo","new-effect",kind,row=>visible(row)&&finite(row.impact),row=>valueText(options.signed(row.impact),translate(total?"Media de las brechas de las fichas calculables, ponderada por sus valoraciones del mes.":"Rating medio estimado de las valoraciones del mes menos rating acumulado del mes anterior de la misma ficha."),tone(row.impact)),row=>row.impact);
       };
       // Both domain models share a calendar window. Join by month (not position).
       const align=(cells,periods)=>{
