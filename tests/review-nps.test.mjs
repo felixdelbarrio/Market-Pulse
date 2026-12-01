@@ -167,3 +167,93 @@ test('functional monthly response is independent of the mix, including the pendi
   response={window,topics:{},deltas:[],recentTotal:0,examples:[],annual:null};
   const ready=api.getMarketsReviewAnalytics({...scope,panel:'monthly'});assert.equal(ready.recentTotal,0);assert.equal(ready.reviewMix,undefined);
 });
+
+// A production deployment may have a verified analytical source but no newly
+// introduced MIX shard yet. Model the exact calendar rollover (Dec 1) without
+// changing the publisher or relying on a Sheet scan.
+function rolloverVoiceFixture(end='2026-11-30') {
+  const {api,properties}=runtime();
+  const ss={getId:()=> 'ss'}, versions=['g1','f1','catalog'], cache=new Map(), files=new Map(), reads=[];
+  const sourcePointer='MARKETS_REVIEW_ANALYTICS_SOURCE_POINTER';
+  const today='2026-12-01';
+  properties.set('MARKETS_REVIEWS_GENERATION','g1');properties.set('MARKETS_FUNCTIONAL_REVISION','f1');
+  Object.assign(api,{currentMarketsUserEmail_:()=> 'reader@example.test',openMarketsSpreadsheet_:()=>ss,
+    readAppCatalog_:()=>[],marketsReviewCatalogVersion_:()=> 'catalog',marketsAudienceCatalog_:()=>({revision:''}),
+    marketsReviewWindow_:()=>({end:today}),queryMarketsReviews_:()=>assert.fail('live corpus scan'),
+    readMarketsReviewCache_:()=>assert.fail('functional aggregation must not block voice')});
+  const item=(key,day,rating,extra={})=>mk(key,rating,{date:day,listings:[{country:'ES',entity:'BBVA Empresas'}],...extra});
+  const es=[item('july','2026-07-07',5,{platform:'iOS'}),item('aug','2026-08-03',4),item('sep','2026-09-10',1),
+    item('oct','2026-10-19',5),item('nov-p','2026-11-01',5),item('nov-n','2026-11-09',4,{relevance:'NONE'}),
+    item('nov-d','2026-11-20',1),item('nov-i','2026-11-20',5,{attributionMethod:'review_evidence_inferred'}),
+    item('nov-v','2026-11-25',2,{attributionMethod:'review_evidence_validated'}),
+    item('outside','2026-06-30',1),item('rival','2026-11-22',4,{entities:['Banco Rival'],listings:[{country:'ES',entity:'Banco Rival'}]})];
+  const mx=[item('mx','2026-09-07',3,{countries:['MX'],listings:[{country:'MX',entity:'BBVA Empresas'}]})];
+  const audienceVersion=vm.runInContext('MARKETS_REVIEW_AUDIENCE_VERSION',api);
+  const manifest={schema:15,end,publishedAt:new Date().toISOString(),versions,audienceVersion,hasGeographyAttribution:true,files:{},
+    analyticsSources:{schema:1,start:'2025-01-01',end,countries:['ES','MX','TR','UNKNOWN'],partitions:{},topics:{general:'Generalista'},complete:false}};
+  function partition(country,year,records,target=manifest) {
+    const key='source-'+country+'-'+year+'-0',id=key+'-'+target.publishedAt;
+    if(!records.length){target.analyticsSources.partitions[country+':'+year]=[];return;}
+    target.files[key]=id;files.set(id,records);
+    const dates=records.map(row=>row.date).sort();
+    target.analyticsSources.partitions[country+':'+year]=[[dates[0],dates.at(-1),JSON.stringify(records).length,records.length]];
+  }
+  partition('ES',2026,es);partition('MX',2026,mx);
+  const publish=()=>properties.set(sourcePointer,JSON.stringify(manifest));publish();
+  api.readMarketsReviewSnapshotShard_=(m,key)=>{reads.push(key);return files.get(m.files[key])??null;};
+  api.readMarketsWebCache_=(key,builder)=>{if(!cache.has(key)){const value=builder();if(value!==undefined)cache.set(key,value);}return cache.get(key);};
+  const get=(extra={},prefetch=false)=>api.getMarketsReviewAnalytics({...scope,analysisMonth:'2026-12',panel:'voice',...extra},prefetch);
+  return {api,properties,ss,manifest,sourcePointer,es,mx,cache,files,reads,partition,publish,get};
+}
+
+test('December with no MIX and no December reviews recovers July–November from the compatible November source; toggling filters reuses one compact cache',()=>{
+  const f=rolloverVoiceFixture();
+  assert.equal(f.get({},true),null);assert.equal(f.reads.length,0);assert.equal(f.properties.has('MARKETS_REVIEW_MANUAL:publish'),false);
+  const first=f.get();assert.ok(first.reviewMix);assert.equal(first.reviewMix.asOf,'2026-11-30');assert.equal(first.reviewMix.freshness,'stale');assert.equal(first.reviewMix.partial,false);
+  assert.equal(first.timing.cacheSource,'analytic-source');assert.deepEqual(f.reads,['source-ES-2026-0']);
+  assert.deepEqual([...new Set(first.reviewMix.points.map(p=>p.month))].sort(),['2026-07','2026-08','2026-09','2026-10','2026-11']);
+  const expected=f.api.selectMarketsMonthlyReviewMix_(f.api.buildMarketsMonthlyReviewMix_(f.es,'2026-07-01','2026-11-30'),scope,{start:'2026-07-01'});
+  assert.deepEqual(plain(first.reviewMix.points),plain(expected));
+  assert.deepEqual(values(november(first.reviewMix.points)),[2,1,2,5,40,20,40]);
+  const direct=f.get({inferGeography:'NO'});assert.deepEqual(values(november(direct.reviewMix.points)),[1,1,1,3,33,33,33]);
+  const bei=f.get({audience:'BEI',inferGeography:'NO'});assert.deepEqual(values(november(bei.reviewMix.points)),[1,0,1,2,50,0,50]);
+  assert.deepEqual(values(november(f.get({audience:'BEI'}).reviewMix.points)),[2,0,2,4,50,0,50]);
+  assert.equal(f.reads.length,1);assert.equal(bei.timing.cacheSource,'L1');assert.equal(f.get({},true).timing.cacheSource,'L1');
+  assert.ok(f.properties.has('MARKETS_REVIEW_MANUAL:publish'));
+  for(const payload of f.cache.values()){assert.doesNotMatch(JSON.stringify(payload),/Sample |nov-p|original/);}
+});
+
+test('current source with empty current month is valid; missing territorial partitions remain partial, never inferred zeros',()=>{
+  const f=rolloverVoiceFixture('2026-12-01');
+  const full=f.get({strictFreshness:true});assert.equal(full.reviewMix.freshness,'fresh');assert.ok(full.reviewMix.points.every(p=>p.month<'2026-12'));
+  const empty=f.get({platform:'Huawei'});assert.equal(empty.reviewMix.partial,false);assert.deepEqual(plain(empty.reviewMix.points),[]);
+  const missing=f.get({country:'TR'});assert.equal(missing.reviewPending,true);assert.equal(missing.reviewMix,undefined);
+  const global=f.get({country:'ALL'});assert.equal(global.reviewMix.partial,true);assert.equal(global.reviewMix.freshness,'stale');
+  assert.deepEqual([...new Set(global.reviewMix.points.map(p=>p.country))].sort(),['ES','MX']);
+  assert.throws(()=>f.get({country:'ALL',strictFreshness:true}),/se está publicando/);
+  f.partition('TR',2026,[]);f.publish();
+  const completed=f.get({country:'ALL'});assert.equal(completed.reviewMix.partial,false);assert.equal(completed.reviewMix.freshness,'fresh');
+  assert.notEqual(completed.reviewMix.coverageKey,global.reviewMix.coverageKey);assert.equal(f.reads.length,2);
+});
+
+test('missing or incompatible source remains pending; primary MIX takes precedence and no historical partitions are read on its healthy path',()=>{
+  const f=rolloverVoiceFixture('2026-12-01');
+  f.properties.set('MARKETS_FUNCTIONAL_REVISION','f2');assert.equal(f.get().reviewPending,true);assert.equal(f.reads.length,0);
+  f.properties.set('MARKETS_FUNCTIONAL_REVISION','f1');
+  f.manifest.publishedAt=new Date(Date.now()-8*86400000).toISOString();f.manifest.versions[0]='old';f.publish();
+  assert.equal(f.get().reviewPending,true);assert.equal(f.reads.length,0);
+  const compact={schema:15,end:'2026-12-01',publishedAt:new Date().toISOString(),versions:['g1','f1','catalog'],audienceVersion:f.manifest.audienceVersion,hasMonthlyReviewMix:true,files:{MIX:'compact'}};
+  f.properties.set('MARKETS_REVIEW_SNAPSHOT_POINTER',JSON.stringify(compact));
+  f.files.set('compact',{'voice:MIX':f.api.buildMarketsMonthlyReviewMix_(f.es,'2026-07-01',compact.end)});
+  const healthy=f.get({},true);assert.equal(healthy.reviewMix.freshness,'fresh');assert.equal(healthy.timing.cacheSource,'snapshot');assert.deepEqual(f.reads,['MIX']);
+  assert.equal(f.get({inferGeography:'NO'}).timing.cacheSource,'L1');assert.deepEqual(f.reads,['MIX']);
+});
+
+test('cold source recovery is bounded and does not misreport an oversized or damaged partition as empty',()=>{
+  const f=rolloverVoiceFixture();
+  const key='source-ES-2026-0',descriptor=f.manifest.analyticsSources.partitions['ES:2026'][0];
+  f.manifest.analyticsSources.partitions['ES:2026']=[0,1,2].map(i=>{f.manifest.files['source-ES-2026-'+i]='oversized-'+i;return [descriptor[0],descriptor[1],4000000,descriptor[3]];});f.publish();
+  assert.equal(f.get().reviewPending,true);assert.equal(f.reads.length,0);
+  f.manifest.analyticsSources.partitions['ES:2026']=[descriptor];f.manifest.files[key]='damaged';f.publish();
+  assert.equal(f.get().reviewPending,true);assert.deepEqual(f.reads,[key]);assert.equal(f.cache.size,0);
+});

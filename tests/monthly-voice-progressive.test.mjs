@@ -99,3 +99,26 @@ test('trend RPC uses only scoped bootstrap fallback and does not clear it when t
   pending[0].resolve([bootstrap[2]]);await a;assert.deepEqual(plain(state.trends),trends);assert.equal(state.trendsLoading,true);
   pending[1].reject(new Error('timeout'));await b;assert.deepEqual(plain(state.trends),trends);assert.equal(state.trendsUnavailable,true);assert.equal(state.trendsLoading,false);
 });
+
+test('December without reviews preserves every historical sentiment cell, chips and Excel values; partial publication is explicit',async()=>{
+  const months=['2026-07','2026-08','2026-09','2026-10','2026-11','2026-12'];
+  const f=fixture(months.map((month,i)=>close('ES',month,4+i*.02,100+i*10)));
+  f.ui.render('2026-12');const model=f.ui.models();const p=f.ui.load('2026-12');
+  assert.match(f.node('monthly-matrix').innerHTML,/data-metric="store-rating"/);
+  const data=mix(months.slice(0,5).map((month,i)=>point(i+1,1,2,'ES',month)),'stale');
+  Object.assign(data.reviewMix,{partial:true,coverageKey:'partial',asOf:'2026-11-30'});
+  Object.assign(data.timing,{partial:true,coverageKey:'partial',asOf:'2026-11-30'});
+  f.calls[0].resolve(data);await p;
+  assert.equal(f.ui.models(),model);assert.equal(f.calls.length,1);
+  const html=f.node('monthly-matrix').innerHTML;
+  assert.match(html,/data-metric="mix-promoters"/);assert.match(html,/data-metric="mix-neutral"/);assert.match(html,/data-metric="mix-detractors"/);
+  for(const name of ['promoters','neutral','detractors'])assert.match(html.match(new RegExp('<tr[^>]*data-metric="mix-'+name+'"[\\s\\S]*?<\\/tr>'))[0],/<td class="latest" aria-label="Sin dato"><\/td>/);
+  assert.deepEqual(plain(f.sheet().header.slice(5)),months);
+  assert.deepEqual(plain(metric(f.sheet(),'Promotores').slice(5)),[1,2,3,4,5,null]);
+  assert.deepEqual(plain(metric(f.sheet(),'Neutros').slice(5)),[1,1,1,1,1,null]);
+  assert.deepEqual(plain(metric(f.sheet(),'Detractores').slice(5)),[2,2,2,2,2,null]);
+  assert.deepEqual(plain(metric(f.sheet(),'Promotores · % de reseñas').slice(5)),[25,40,50,57,63,null]);
+  assert.match(f.node('monthly-mix-note').textContent,/cobertura parcial/);
+  assert.match(f.sheet().filters.find(row=>row[0]==='Estado de reseñas')[1],/Cobertura parcial/);
+  assert.equal(f.watches.length,1);assert.match(html,/monthly-voice-share/);
+});
