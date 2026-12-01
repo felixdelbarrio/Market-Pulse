@@ -32,7 +32,7 @@
     function monthlyVoice(matrix,history,options){
       const ui=window.MarketsUI,{finite,config,monthlyVoiceVolumeDetail}=window.MarketsDomain,translate=options.translate||String;
       const months=matrix?.periods||[];
-      const empty=()=>ui.empty(translate("Sin cierres mensuales"),translate("Aún no hay histórico suficiente para esta selección."));
+      const empty=()=>options.pending&&ui.loading?ui.loading(translate("Cargando datos"),""):ui.empty(translate("Sin cierres mensuales"),translate("Aún no hay histórico suficiente para esta selección."));
       if(!months.length)return empty();
       const label=text=>ui.esc(translate(text));
       const header=months.map((month,index)=>{
@@ -106,8 +106,8 @@
         return base+kinds.map(([name,key,index])=>metricRow(cells,name,"mix-"+key,"monthly-voice-mix monthly-voice-sentiment",mixHasData,point=>{
           const count=options.integer(point[key]), percent=options.integer(point.percentages[index])+" %";
           const detail=translate("{count} de {total} reseñas capturadas · {percent}",{count,total:options.integer(point.total),percent});
-          return `<span class="monthly-voice-mix-value" title="${ui.esc(detail)}" aria-label="${ui.esc(detail)}"><b>${ui.esc(count)}</b>${key!=="neutral"?`<small class="monthly-voice-share">${ui.esc(percent)}</small>`:""}</span>`;
-        },point=>point[key],"Reseñas",null,null,key!=="neutral"?point=>point.percentages[index]:null)).join("");
+          return `<span class="monthly-voice-mix-value" title="${ui.esc(detail)}" aria-label="${ui.esc(detail)}"><b>${ui.esc(count)}</b><small class="monthly-voice-share">${ui.esc(percent)}</small></span>`;
+        },point=>point[key],"Reseñas",null,null,point=>point.percentages[index])).join("");
       };
       const voiceRows=(cells,total=false)=>{
         const kind=total?"monthly-voice-total":"monthly-voice-new";

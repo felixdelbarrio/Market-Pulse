@@ -686,11 +686,11 @@ test("new-review impact never blends Android, iOS or Huawei and deduplicates a s
   assert.equal(voice("CO","YES","2026-07","Otra aplicación").rows.length,0);
 
   const app = fs.readFileSync(new URL("../src/App.html", import.meta.url), "utf8");
-  const render = app.slice(app.indexOf("    let monthlyVoiceCache;"),app.indexOf("    const benchmarkModels"));
+  const render = app.slice(app.indexOf("    let monthlyVoiceCache,"),app.indexOf("    async function loadMonthlyMix("));
   const elements = {"monthly-matrix-meta":{},"monthly-matrix":{},"monthly-shared-note":{classList:{add(){},toggle(){}}},"monthly-mix-note":{classList:{add(){},toggle(){}}}};
   let sheet;
   Object.assign(browser,{
-    state:{country:"ES",snapshot,trends}, monthlyReviewMix:null, monthlyFilters:{inferGeography:"YES"}, exportSheets:{evolution:new Map()}, monthlyReviewScope:()=>({}),
+    state:{country:"ES",snapshot,trends}, monthlyMixRun:null, currentMonthlyMix:()=>null, monthlyMixScope:()=>({}), monthlyFilters:{inferGeography:"YES"}, exportSheets:{evolution:new Map()}, monthlyReviewScope:()=>({}),
     D:browser.MarketsDomain, $:id=>elements[id], selection:()=>({country:browser.state.country,platform:"ALL"}),
     fmt:value=>String(value), integer:value=>String(value), compactInteger:value=>String(value), signed:value=>String(value),
     translate:String, countryLabel:String, monthLabel:String, reviewFilterLabel:(_key,value)=>value,

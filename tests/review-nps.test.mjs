@@ -96,9 +96,11 @@ test('warm and interactive requests use the same normalized scope including infe
   // The actual idle prefetch calls the same scope builder as loadMonthlyReviews.
   const timers=[],warm=[];
   const ctx={navigator:{},document:{visibilityState:'visible'},activeRpc:0,window:{setTimeout:fn=>timers.push(fn)},state:{evolutionApp:'BBVA Empresas',periodYear:'2026',periodMonth:'11'},appLanguage:'tr',monthlyFilters:{audience:'BEI',inferGeography:'NO'},selection:()=>({country:'MX',platform:'ALL'}),fetchTrends:()=>Promise.resolve([]),trendRequest:()=>({}),cachedTrendRows:()=>[{}],withPublishedRatings:r=>r,D:{trendRows:r=>r,periodModel:()=>({period:'2026-11'})},reviewDates:()=>({end:'2026-11-25'}),reviewScope:()=>({country:'MX',segment:'PROMOTER'}),reviewPage:0,annualScope:()=>({country:'ES',year:'2026'}),analyticsEntity:'BBVA Empresas',heatmapSegment:'DETRACTOR',annualIndicatorsRequest:s=>s,fetchReviewData:(m,s,p)=>{warm.push([m,plain(s),p]);return Promise.resolve(null)}};
-  vm.runInNewContext(section('    function monthlyReviewScope(','    let monthlyVoiceCache;')+section('    function warmViewsAfterBootstrap(','    function validateReviewDates(')+'\nwarmViewsAfterBootstrap();',ctx);
+  vm.runInNewContext(section('    function monthlyReviewScope(','    let monthlyVoiceCache,')+section('    function warmViewsAfterBootstrap(','    function validateReviewDates(')+'\nwarmViewsAfterBootstrap();',ctx);
   for(let i=0;timers.length&&i<10;i++){timers.shift()();await new Promise(r=>setImmediate(r));}
-  assert.deepEqual(warm.find(([m,s])=>m==='review:analytics'&&s.analysisMonth),['review:analytics',plain(ctx.monthlyReviewScope('2026-11')),true]);
+  assert.deepEqual(warm.find(([m,s])=>m==='review:analytics'&&s.panel==='monthly'),['review:analytics',plain(ctx.monthlyReviewScope('2026-11')),true]);
+  assert.deepEqual(warm.find(([m,s])=>m==='review:analytics'&&s.panel==='voice'),['review:analytics',plain(ctx.monthlyMixScope('2026-11')),true]);
+  assert.ok(warm.findIndex(([,s])=>s.panel==='voice')<warm.findIndex(([,s])=>s.panel==='monthly'));
   assert.equal(ctx.monthlyReviewScope('2026-11').inferGeography,'NO');assert.ok(warm.every(([m])=>['review:analytics','review:page'].includes(m)));
 });
 
@@ -126,4 +128,42 @@ test('prefetch and inferred/direct queries share one immutable aggregate; stale 
   properties.set('MARKETS_REVIEWS_GENERATION','g2');assert.equal(read().freshness,'stale');assert.equal(read({strictFreshness:true}),null);
   assert.equal(read({},false,{reviewContract:'incompatible'}),null);
   properties.set(pointer,JSON.stringify({...manifest,hasMonthlyReviewMix:false}));assert.equal(read(),null);assert.equal(reads,1);
+});
+
+test('voice panel reads only the immutable mix before any functional analytics, shares prewarm across filters and defers safely',()=>{
+  const {api,properties}=runtime();
+  const end=window.end, ss={getId:()=> 'ss'}, versions=['g1','f1','catalog'];
+  properties.set('MARKETS_REVIEWS_GENERATION','g1');properties.set('MARKETS_FUNCTIONAL_REVISION','f1');
+  Object.assign(api,{currentMarketsUserEmail_:()=> 'reader@example.test',openMarketsSpreadsheet_:()=>ss,
+    readAppCatalog_:()=>[],marketsReviewCatalogVersion_:()=> 'catalog',marketsAudienceCatalog_:()=>({revision:''}),
+    marketsReviewWindow_:()=>({end}),queryMarketsReviews_:()=>assert.fail('live corpus scan'),
+    readMarketsReviewCache_:()=>assert.fail('functional aggregation must not block voice')});
+  const manifest={schema:15,end,publishedAt:new Date().toISOString(),versions,
+    audienceVersion:vm.runInContext('MARKETS_REVIEW_AUDIENCE_VERSION',api),hasMonthlyReviewMix:true,files:{MIX:'mix-1'}};
+  const pointer='MARKETS_REVIEW_SNAPSHOT_POINTER', mix=api.buildMarketsMonthlyReviewMix_(rows,'2026-05-01',end),cache=new Map();
+  let reads=0,contended=false;
+  api.readMarketsReviewSnapshotShard_=(_m,country)=>{assert.equal(country,'MIX');reads++;return {'voice:MIX':mix};};
+  api.readMarketsWebCache_=(key,builder,_max,timing,coordinate)=>{assert.equal(coordinate,true);if(cache.has(key))return cache.get(key);if(contended){timing.sharedBuildPending=true;return undefined}const value=builder();if(value!==undefined)cache.set(key,value);return value;};
+  const get=(extra={},prefetch=false)=>api.getMarketsReviewAnalytics({...scope,panel:'voice',...extra},prefetch);
+  assert.equal(get({},true),null);assert.equal(reads,0);assert.equal(properties.has('MARKETS_REVIEW_MANUAL:publish'),false);
+  properties.set(pointer,JSON.stringify(manifest));
+  const warm=get({},true);assert.equal(warm.timing.panel,'voice');assert.equal(warm.timing.publishedAt,manifest.publishedAt);assert.equal(warm.timing.cacheSource,'snapshot');assert.equal(warm.deltas,undefined);assert.equal(warm.examples,undefined);
+  assert.deepEqual(values(november(warm.reviewMix.points)),[3,2,2,7,43,29,29]);
+  const direct=get({inferGeography:'NO'});assert.equal(direct.timing.cacheSource,'L1');assert.deepEqual(values(november(direct.reviewMix.points)),[2,1,1,4,50,25,25]);assert.equal(reads,1);
+  assert.deepEqual(plain(get({platform:'Huawei'}).reviewMix.points),[]);assert.equal(reads,1);
+  assert.throws(()=>get({rating:'5'}),/Filtros/);assert.throws(()=>get({segment:'DETRACTOR'}),/Filtros/);assert.throws(()=>get({country:'UNKNOWN'}),/Filtros/);assert.throws(()=>get({analysisMonth:'2026-12'}),/Filtros/);
+  cache.clear();contended=true;const pending=get();assert.equal(pending.reviewPending,true);assert.equal(pending.pendingReason,'shared-build');assert.equal(pending.reviewMix,undefined);assert.equal(properties.has('MARKETS_REVIEW_MANUAL:publish'),false);
+  contended=false;properties.set('MARKETS_REVIEWS_GENERATION','g2');const stale=get();assert.equal(stale.reviewMix.freshness,'stale');assert.equal(stale.timing.asOf,end);assert.ok(properties.has('MARKETS_REVIEW_MANUAL:publish'));assert.throws(()=>get({strictFreshness:true}),/se está publicando/);
+  properties.delete('MARKETS_REVIEW_MANUAL:publish');properties.set('MARKETS_FUNCTIONAL_REVISION','f2');const incompatible=get();assert.equal(incompatible.reviewPending,true);assert.equal(incompatible.reviewMix,undefined);assert.ok(properties.has('MARKETS_REVIEW_MANUAL:publish'));assert.equal(properties.has('MARKETS_REVIEW_REQUESTED_SCOPES'),false);
+});
+
+test('functional monthly response is independent of the mix, including the pending path',()=>{
+  const {api}=runtime();const ss={getId:()=> 'ss'};
+  Object.assign(api,{currentMarketsUserEmail_:()=> 'reader@example.test',openMarketsSpreadsheet_:()=>ss,marketsReviewWindow_:()=>({end:window.end}),
+    readMarketsMonthlyReviewMix_:()=>assert.fail('monthly blocks must not read the voice shard'),localizeMarketsReviewTopics_:(_ss,data)=>data});
+  let response={reviewPending:true,retryAfterMs:30000};
+  api.readMarketsReviewCache_=()=>response;
+  assert.equal(api.getMarketsReviewAnalytics({...scope,panel:'monthly'}).reviewPending,true);
+  response={window,topics:{},deltas:[],recentTotal:0,examples:[],annual:null};
+  const ready=api.getMarketsReviewAnalytics({...scope,panel:'monthly'});assert.equal(ready.recentTotal,0);assert.equal(ready.reviewMix,undefined);
 });

@@ -114,7 +114,7 @@ test("known count survives invalid rating precision; zero and counter resets sta
 
 test("history never calls server APIs and keeps one listing row per month",()=>{
   const app=fs.readFileSync(new URL("../src/App.html",import.meta.url),"utf8");
-  const render=app.slice(app.indexOf("    let monthlyVoiceCache;"),app.indexOf("    const benchmarkModels"));
+  const render=app.slice(app.indexOf("    let monthlyVoiceCache,"),app.indexOf("    async function loadMonthlyMix("));
   assert.doesNotMatch(render,/callServer|fetchReviewData|fetchTrends|google\.script/);
   const rows=Array.from({length:10},(_,i)=>pair(`i-${i}`,"iOS","ES","2026-10","2026-11")).flat();
   const h=D.monthlyNewReviewHistory(rows,[],scope,"2026-11",6);
@@ -142,7 +142,7 @@ test("one aligned month header, omitted values, separate platform subtotal and l
 
 test("monthly models are reused on async review distribution refresh, and invalidated by filters, data and responsive window",()=>{
   const app=fs.readFileSync(new URL("../src/App.html",import.meta.url),"utf8");
-  const start=app.indexOf("    let monthlyVoiceCache;"),end=app.indexOf("    function renderMonthlyVoice(",start);
+  const start=app.indexOf("    let monthlyVoiceCache,"),end=app.indexOf("    function renderMonthlyVoice(",start);
   const calls={matrix:0,history:0,published:0};
   const rows=pair("ios","iOS","ES","2026-10","2026-11");
   const sandbox={state:{country:"ES",evolutionApp:"BBVA Empresas",trends:rows,snapshot:[],meta:{dataDate:"2026-11-30"}},mobileViewport:{matches:false},selection:()=>({country:sandbox.state.country,platform:"ALL"}),withPublishedRatings:rows=>{calls.published++;return rows},D:{monthlyRatingMatrix:(...args)=>{calls.matrix++;return D.monthlyRatingMatrix(...args)},monthlyNewReviewHistory:(...args)=>{calls.history++;return D.monthlyNewReviewHistory(...args)}}};
@@ -302,8 +302,10 @@ test('captured review distribution follows effect, keeps zero segments, and expo
   assert.ok(ios.indexOf('data-metric="new-effect"')<ios.indexOf('data-metric="mix-base"'));
   assert.match(ios,/data-metric="mix-promoters"[\s\S]*?<b>3<\/b><small class="monthly-voice-share">43 %<\/small>/);
   assert.match(ios,/data-metric="mix-detractors"[\s\S]*?<b>2<\/b><small class="monthly-voice-share">29 %<\/small>/);
-  assert.doesNotMatch(ios.match(/<tr[^>]*data-metric="mix-neutral"[\s\S]*?<\/tr>/)[0],/monthly-voice-share/);
+  assert.match(ios.match(/<tr[^>]*data-metric="mix-neutral"[\s\S]*?<\/tr>/)[0],/<b>2<\/b><small class="monthly-voice-share">29 %<\/small>/);
   assert.match(android,/data-metric="mix-promoters"[\s\S]*?<b>0<\/b><small class="monthly-voice-share">0 %<\/small>/);
+  assert.match(android.match(/<tr[^>]*data-metric="mix-neutral"[\s\S]*?<\/tr>/)[0],/<b>0<\/b><small class="monthly-voice-share">0 %<\/small>/);
+  assert.match(android.match(/<tr[^>]*data-metric="mix-detractors"[\s\S]*?<\/tr>/)[0],/<b>2<\/b><small class="monthly-voice-share">100 %<\/small>/);
   assert.doesNotMatch(android,/data-metric="store-count"|data-metric="new-count"/);
   assert.doesNotMatch(platformSection(html,'Huawei'),/data-metric="mix-/);
   assert.doesNotMatch(html,/2026-12|N\/D/);
@@ -315,7 +317,8 @@ test('captured review distribution follows effect, keeps zero segments, and expo
   assert.deepEqual(plain(metric('iOS','Detractores · % de reseñas').slice(5)),[null,29]);
   assert.deepEqual(plain(metric('Android','Promotores').slice(5)),[0,null]);
   assert.equal(metric('Android','Valoraciones acumuladas'),undefined);
-  assert.equal(metric('iOS','Neutros · % de reseñas'),undefined);
+  assert.deepEqual(plain(metric('iOS','Neutros · % de reseñas').slice(4)),['%',null,29]);
+  assert.deepEqual(plain(metric('Android','Neutros · % de reseñas').slice(5)),[0,null]);
   assert.equal(metric('Huawei','Reseñas capturadas'),undefined);
   assert.ok(exportRows.every(row=>row.length===matrix.periods.length+5));
   // Test actual OOXML writer, including blank cells, numeric zero and share.
@@ -329,4 +332,16 @@ test('captured review distribution follows effect, keeps zero segments, and expo
   const n=numRow(metric('iOS','Promotores · % de reseñas'));
   assert.match(xml,new RegExp(`<c r="G${n}"><v>43<\\/v><\\/c>`));assert.doesNotMatch(xml,new RegExp(`r="F${n}"`));
   assert.match(xml,new RegExp(`<c r="F${numRow(metric('Android','Promotores'))}"><v>0<\\/v><\\/c>`));
+});
+
+
+test('all three review segments share the same semantic count and percentage colors',()=>{
+  const css=fs.readFileSync(new URL('../src/DesignSystem.html',import.meta.url),'utf8');
+  for(const [segment,tone] of [['promoters','positive'],['neutral','warning'],['detractors','alert']]){
+    const rule=css.split('.monthly-voice-sentiment[data-metric="mix-'+segment+'"]{')[1].split('}')[0];
+    assert.ok(rule.includes('--mix-tone:var(--color-primary-text-'+tone+')'));
+    assert.ok(rule.includes('--mix-bg:var(--color-primary-bg-'+tone+'-subtle)'));
+  }
+  assert.match(css,/\.monthly-voice-mix-value b\{color:var\(--mix-tone\)/);
+  assert.match(css,/\.monthly-voice-mix-value \.monthly-voice-share\{[^}]*color:var\(--mix-tone\);background:var\(--mix-bg\)/);
 });
