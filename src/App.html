@@ -8,6 +8,15 @@
     const $=id=>document.getElementById(id);
     const bindOptional=(id,event,handler)=>$(id)?.addEventListener(event,handler);
     const interfaceCopy={
+      "Rating del mes: estimado con dos cierres y ponderado por nuevas valoraciones. Rating acumulado: cierres publicados (pesos completos del catálogo, volumen acumulado fiable o media simple). Huecos = sin dato; mes en curso provisional.":["Monthly rating: estimated from two closes and weighted by new ratings. Cumulative rating: published closes (complete catalogue weights, reliable cumulative volume or simple average). Gaps = no data; current month provisional.", "Aylık puan: iki kapanıştan tahmin edilir ve yeni puanlamalarla ağırlıklandırılır. Birikimli puan: yayımlanan kapanışlar (tam katalog ağırlıkları, güvenilir birikimli hacim veya aritmetik ortalama). Boşluk = veri yok; mevcut ay geçici."],
+      "Todos: acumulado con cierres de ambas tiendas; rating del mes y columnas solo con valoraciones comparables de ambas.":["All: cumulative ratings use both store closes; monthly rating and columns require comparable new ratings from both.", "Tümü: birikimli puan iki mağazanın kapanışlarını; aylık puan ve sütunlar her iki mağazanın karşılaştırılabilir puanlamalarını kullanır."],
+      "Los cierres publicados se muestran aunque no exista una estimación mensual. No se atribuye volumen geográfico a fichas compartidas.":["Published closing ratings are shown even without a monthly estimate. Shared listings are not assigned a geographic volume.", "Aylık tahmin olmasa da yayımlanan kapanış puanları gösterilir. Ortak mağaza kayıtlarına coğrafi hacim atanmaz."],
+      "Rating al cierre publicado":["Published closing rating", "Yayımlanan kapanış puanı"],
+      "Sin ratings publicados para esta selección":["No published ratings for this selection", "Bu seçim için yayımlanmış puan yok"],
+      "Los datos se muestran cuando existe una observación válida.":["Data is shown when a valid observation exists.", "Geçerli bir gözlem olduğunda veriler gösterilir."],
+      "Ponderado por valoraciones acumuladas":["Weighted by cumulative rating count","Birikimli puanlama sayısına göre ağırlıklandırılmış"],
+      "Método del rating acumulado":["Cumulative rating method", "Birikimli puan yöntemi"],
+      "iOS y Android · ratings disponibles":["iOS and Android · available ratings", "iOS ve Android · mevcut puanlar"],
       "Rating del mes y peso por plataforma":["Monthly rating and platform weight", "Aylık puan ve platform ağırlığı"],
       "Rating medio estimado de las nuevas valoraciones · iOS y Android":["Estimated average of new ratings · iOS and Android", "Yeni puanlamaların tahmini ortalaması · iOS ve Android"],
       "valoraciones comparables":["comparable ratings", "karşılaştırılabilir puanlama"],
@@ -949,7 +958,7 @@
     function renderDashboardMarkets(view){
       renderGeographyTabs($(`${view}-markets`),state.meta.countries.map(item=>item.code),state.country,code=>{
         if(code===state.country)return;
-        state.country=code;state.periodYear="";state.periodMonth="";
+        state.country=code; // Keep the applied filters; resolve only unavailable values once scoped history is ready.
         trackUsage("FILTER",view,"GLOBAL_SCOPE",code);
         if(view==="evolution")loadTrends();
         else renderDashboard();
@@ -1103,36 +1112,40 @@
     const monthlyRatingSummarySheet="Rating y peso del mes";
     const monthlyRatingSummaryMethod="Solo valoraciones en estrellas de fichas comparables. Los ratings se estiman con dos cierres consecutivos; los pesos se calculan por volumen mensual, no por reseñas ni por pesos del catálogo.";
     function renderMonthlyRatingSummary(period){
-      const target=$("monthly-rating-summary"),meta=$("monthly-rating-summary-meta"),status=$("monthly-rating-summary-status");
-      if(!target||!meta||!status)return;
+      const panel=$("monthly-rating-summary-panel"),target=$("monthly-rating-summary"),meta=$("monthly-rating-summary-meta"),status=$("monthly-rating-summary-status");
+      if(!panel||!target||!meta||!status)return;
       const source=monthlyVoiceCache;
       const provisional=period===reviewDates().end.slice(0,7);
       const key=JSON.stringify([period,state.country,state.evolutionApp,appLanguage,state.trendsLoading,state.trendsUnavailable,provisional]);
       if(monthlyRatingSummaryRendered?.source===source&&monthlyRatingSummaryRendered?.key===key)return;
       exportSheets.evolution.delete(monthlyRatingSummarySheet);
       monthlyRatingSummaryRendered=null;
+      panel.classList.add("hidden");
       try{
         // Never reuse a previous month or geography if a render has failed.
         const model=source?(source.ratingSummary?.period===period?source.ratingSummary:(source.ratingSummary=D.monthlyRatingSummary(source.history,period))):D.monthlyRatingSummary(null,period);
+        if(!D.finite(model.weightedRating)||model.platforms.length!==2){
+          target.innerHTML="";meta.textContent="";status.textContent="";
+          monthlyRatingSummaryRendered={source,key};return;
+        }
         const historyStatus=state.trendsLoading?"Histórico de ratings en carga · se muestran los datos disponibles.":state.trendsUnavailable?"Histórico de ratings incompleto · se muestran los datos disponibles.":"";
         meta.textContent=[monthLabel(period),countryLabel(state.country),state.evolutionApp].filter(Boolean).join(" · ");
         target.innerHTML=C.monthlyRatingSummary(model,{format:fmt,integer,translate,method:monthlyRatingSummaryMethod,pending:state.trendsLoading});
         status.textContent=[provisional?translate("Mes en curso · provisional"):"",historyStatus?translate(historyStatus):""].filter(Boolean).join(" · ");
-        const combined=D.finite(model.weightedRating), missing=model.platforms.length===1?(model.platforms[0].id==="iOS"?"Android":"iOS"):"";
         const rows=model.platforms.map(point=>[point.id,point.rating,point.volume,point.weight]);
-        if(combined)rows.push(["Total iOS y Android",model.weightedRating,model.volume,100]);
-        if(!rows.length)rows.push(["Sin datos comparables",null,null,null]);
+        rows.push(["Total iOS y Android",model.weightedRating,model.volume,100]);
         setExportSheet("evolution",monthlyRatingSummarySheet,state.country,
           [["Mes de cierre",period],["Aplicación",state.evolutionApp],["Ámbito","iOS y Android"],
             ["Ratings: fecha de recopilación",state.meta?.dataDate||""],["Estado de ratings",historyStatus||(model.platforms.length?"Disponible":"Sin datos comparables")],
             ["Periodo",provisional?"Mes en curso · provisional":"Cierre seleccionado"],
-            ["Ponderación conjunta",combined?"Disponible":missing?`Sin ponderación conjunta: faltan datos comparables de ${missing}.`:"Sin datos comparables"],
+            ["Ponderación conjunta","Disponible"],
             ["Método",monthlyRatingSummaryMethod],["Filtros de reseñas","Comentarios e Inferir datos no aplican a las valoraciones de tienda."],
             ["Precisión","Datos numéricos originales; pesos en porcentaje (0–100). Celdas vacías = sin dato."]],
           ["Plataforma","Rating medio de las valoraciones del mes","Valoraciones comparables","Peso en la ponderación (%)"],rows);
+        panel.classList.remove("hidden");
         monthlyRatingSummaryRendered={source,key};
       }catch(error){
-        target.innerHTML=U.empty(translate("Rating del mes no disponible"),translate("Los demás indicadores siguen disponibles."));
+        target.innerHTML="";meta.textContent="";
         status.textContent="";trackUsage("ERROR","evolution","MONTHLY_RATING_SUMMARY",error?.message||String(error));
       }
     }
@@ -1328,11 +1341,11 @@
         prepare:()=>{
           $("analytics-country").innerHTML=U.option("ALL","Todas")+reviewCountries().map(code=>U.option(code,countryLabel(code))).join("");
           const current=analyticsInitial().year;
-          $("analytics-year").innerHTML=[current,...annualYears.filter(year=>year!==current)]
+          $("analytics-year").innerHTML=[current,...new Set([annualScope().year,...annualYears].filter(year=>year&&year!==current))]
             .map(year=>U.option(year,year===current?"Año en curso":year)).join("");
         },
         commit:next=>{
-          if(next.country!==annualScope().country||next.year!==annualScope().year)analyticsEntity=defaultAnalyticsEntity;
+          // Preserve the chosen entity; scoped options validate it after loading.
           analyticsSelection=next;
           loadAnalytics();
         }
@@ -1500,7 +1513,7 @@
       const shared = scope.platform!=="iOS" && android.some(row=>row.countryCode===scope.country&&row.volumeScope==="SHARED_LISTING");
       const markets=reviewCountries().filter(code=>code!=="UNKNOWN"||scope.country==="UNKNOWN"||shared);
       renderGeographyTabs($("review-markets"),markets,scope.country,
-        code=>{if(code!==scope.country)updateReviewScope({...scope,country:code,audience:""})},data.counts,reviewUsesScopedCounts(scope));
+        code=>{if(code!==scope.country)updateReviewScope({...scope,country:code})},data.counts,reviewUsesScopedCounts(scope));
     }
     function renderGeographyTabs(target,codes,country,onSelect,counts,partialCounts=false){
       const focusedMarket=document.activeElement?.dataset.market;
@@ -1718,8 +1731,8 @@
     const isAnnualCountry=country=>country!=="ALL"&&country!=="UNKNOWN";
     const annualEntityLabel=app=>app==="ALL"?"Todas las aplicaciones del país":app;
     const annualTrendLabels={ALL:"Todos (iOS y Android)",iOS:"iOS",Android:"Android"};
-    const annualRatingMethod="El rating del mes se estima con dos cierres consecutivos. Si hay varias fichas comparables, ambas curvas se ponderan por las nuevas valoraciones del mes. Los huecos indican datos no disponibles. El mes en curso es provisional.";
-    const annualCombinedMethod="Todos: solo iOS y Android, con datos comparables de ambas tiendas en el mismo mes. Se pondera por volumen mensual, no por los pesos del catálogo.";
+    const annualRatingMethod="Rating del mes: estimado con dos cierres y ponderado por nuevas valoraciones. Rating acumulado: cierres publicados (pesos completos del catálogo, volumen acumulado fiable o media simple). Huecos = sin dato; mes en curso provisional.";
+    const annualCombinedMethod="Todos: acumulado con cierres de ambas tiendas; rating del mes y columnas solo con valoraciones comparables de ambas.";
     const annualVolumeMethod="Las columnas muestran el volumen y el peso de cada plataforma. A mayor peso, mayor influencia en el rating ponderado.";
     const annualRatingMetricLabels=["Rating medio de las valoraciones del mes","Rating acumulado al cierre"];
     const annualRatingSheets=["Rating al cierre del mes","Evolución del rating","Peso de las valoraciones"];
@@ -1747,6 +1760,7 @@
       models.set(key,model);if(models.size>16)models.delete(models.keys().next().value);
       return model;
     }
+    const annualClosingMethodLabel=method=>({DIRECT:"Rating al cierre publicado",CATALOG:"Ponderado por pesos del catálogo",VOLUME:"Ponderado por valoraciones acumuladas",SIMPLE:"Media simple"})[method]||"";
     function annualVolumeDetail(point){
       if(!D.finite(point?.volume)||!D.finite(point.iosWeight))return "";
       return [
@@ -1768,12 +1782,18 @@
         }
         control.classList.toggle("hidden",!view);select.disabled=!view;
         if(view)select.value=view.id;
-        $("annual-rating-legend").classList.toggle("hidden",!view);
-        volumePanel.classList.toggle("hidden",view?.id!=="ALL");
+        const hasMonthly=Boolean(view?.points.some(point=>D.finite(point.monthly)));
+        const hasAccumulated=Boolean(view?.points.some(point=>D.finite(point.accumulated)));
+        const hasVolume=view?.id==="ALL"&&view.points.some(point=>D.finite(point.volume)&&point.volume>0);
+        const legend=$("annual-rating-legend");
+        legend.classList.toggle("hidden",!view);
+        legend.children[0]?.classList.toggle("hidden",!hasMonthly);
+        legend.children[1]?.classList.toggle("hidden",!hasAccumulated);
+        volumePanel.classList.toggle("hidden",!hasVolume);
         if(!model.comparison)$("annual-series").replaceChildren();
-        const context=model.comparison?translate("Comparativa entre aplicaciones"):view?.id==="ALL"?translate("Media ponderada · iOS y Android"):view?translate(annualTrendLabels[view.id]):"";
+        const context=model.comparison?translate("Comparativa entre aplicaciones"):view?.id==="ALL"?translate("iOS y Android · ratings disponibles"):view?translate(annualTrendLabels[view.id]):"";
         $("annual-rating-context").textContent=[annualEntityLabel(app),countryLabel(scope.country),context].filter(Boolean).join(" · ");
-        note.textContent=model.comparison?translate("Se muestran los ratings acumulados de las aplicaciones seleccionadas.")+" "+translate("Selecciona una aplicación concreta para comparar sus valoraciones mensuales y acumuladas por plataforma."):view?[translate(annualRatingMethod),view.id==="ALL"?translate(annualCombinedMethod):translate("Solo se muestran plataformas con estimaciones fiables. No se atribuye volumen geográfico a fichas compartidas.")].filter(Boolean).join(" "):"";
+        note.textContent=model.comparison?translate("Se muestran los ratings acumulados de las aplicaciones seleccionadas.")+" "+translate("Selecciona una aplicación concreta para comparar sus valoraciones mensuales y acumuladas por plataforma."):view?[translate(annualRatingMethod),view.id==="ALL"?translate(annualCombinedMethod):translate("Los cierres publicados se muestran aunque no exista una estimación mensual. No se atribuye volumen geográfico a fichas compartidas.")].filter(Boolean).join(" "):"";
         note.classList.toggle("hidden",!note.textContent);
         if(annualRatingState==="ready")status.replaceChildren();
         else status.textContent=translate(annualRatingState==="loading"?"Histórico parcial · se muestran los datos disponibles.":"Histórico incompleto · se muestran los datos disponibles.");
@@ -1787,17 +1807,17 @@
             const chart=C.lineChart(model.series,{...chartOptions(period,"annual"),months:model.periods,maxSeries:model.series.length,context:countryLabel(scope.country),compact:mobileViewport.matches,width});
             target.innerHTML=chart.svg;renderSeriesSummary(chart.series,period);
           }else if(view){
-            const series=["monthly","accumulated"].map((field,i)=>({label:translate(annualRatingMetricLabels[i]),isBbva:true,dashed:i===1,points:view.points.map(point=>({month:point.month,value:point[field],detail:view.id==="ALL"?annualVolumeDetail(point):""}))}));
+            const series=["monthly","accumulated"].map((field,i)=>({label:translate(annualRatingMetricLabels[i]),isBbva:true,dashed:i===1,color:i===1?"var(--color-primary-text-positive)":"var(--color-chart-01)",points:view.points.map(point=>({month:point.month,value:point[field],detail:i===1?translate(annualClosingMethodLabel(point.closingMethod)):view.id==="ALL"?annualVolumeDetail(point):""}))}));
             const chartOpts={...chartOptions(period,"annual"),title:$("annual-rating-title").textContent,months:model.periods,context:countryLabel(scope.country),connectGaps:false,centerCategories:true,pointType:"annual-rating",palette:["var(--color-chart-01)","var(--color-primary-text-positive)"],compact:width<780,width};
             target.innerHTML=C.lineChart(series,chartOpts).svg;
-            if(view.id==="ALL"){
-              const last=view.points.filter(point=>D.finite(point.volume)).at(-1);
+            if(hasVolume){
+              const last=view.points.filter(point=>D.finite(point.volume)&&point.volume>0).at(-1);
               $("annual-volume-latest").innerHTML=`<strong>${U.esc(monthLabel(last.month))} · ${integer(last.volume)} ${U.esc(translate("valoraciones"))}</strong><span><i class="ios"></i>iOS ${integer(100-Math.round(last.androidWeight))} %</span><span><i class="android"></i>Android ${integer(Math.round(last.androidWeight))} %</span>`;
               // Use precisely the same SVG width, horizontal scale and calendar as the top chart.
               $("annual-volume-chart").innerHTML=C.annualRatingVolumeChart(view.points,{...chartOpts,title:translate("¿Qué peso tiene cada plataforma?"),integer,compactInteger,detail:annualVolumeDetail});
             }else{$("annual-volume-chart").replaceChildren();$("annual-volume-latest").replaceChildren();}
           }else{
-            target.innerHTML=annualRatingState==="loading"?U.loading(translate("Cargando el histórico de ratings")):U.empty(translate("Sin meses con ratings comparables"),translate("Se requieren dos cierres consecutivos fiables de una ficha independiente."));
+            target.innerHTML=annualRatingState==="loading"?U.loading(translate("Cargando el histórico de ratings")):U.empty(translate("Sin ratings publicados para esta selección"),translate("Los datos se muestran cuando existe una observación válida."));
             $("annual-volume-chart").replaceChildren();$("annual-volume-latest").replaceChildren();
           }
           annualRatingRendered={model,key:renderKey};
@@ -1809,8 +1829,9 @@
           setExportSheet("analytics","Rating al cierre del mes",scope.country,filters,["Mes",...model.series.map(item=>item.label)],model.periods.map(month=>[month,...points.map(values=>values.get(month))]),true);
         }else if(view){
           const scoped=[...filters,["Vista del gráfico",annualTrendLabels[view.id]],["Método",annualRatingMethod],...(view.id==="ALL"?[["Ámbito",annualCombinedMethod]]:[])];
-          setExportSheet("analytics","Evolución del rating",scope.country,scoped,["Mes",...annualRatingMetricLabels],view.points.map(point=>[point.month,point.monthly,point.accumulated]),{type:"line",colors:["001391","024700"],dashed:[false,true]});
-          if(view.id==="ALL")setExportSheet("analytics","Peso de las valoraciones",scope.country,[...scoped,["Base",annualVolumeMethod]],
+          const columns=[...(hasMonthly?[1]:[]),...(hasAccumulated?[2]:[])];
+          setExportSheet("analytics","Evolución del rating",scope.country,scoped,["Mes",...annualRatingMetricLabels,"Método del rating acumulado"],view.points.map(point=>[point.month,point.monthly,point.accumulated,annualClosingMethodLabel(point.closingMethod)]),{type:"line",columns,colors:columns.map(col=>col===1?"001391":"024700"),dashed:columns.map(col=>col===2)});
+          if(hasVolume)setExportSheet("analytics","Peso de las valoraciones",scope.country,[...scoped,["Base",annualVolumeMethod]],
             ["Mes","Android","iOS","Valoraciones comparables","Peso Android (%)","Peso iOS (%)","Rating mensual Android","Rating mensual iOS"],
             view.points.map(point=>[point.month,point.androidVolume,point.iosVolume,point.volume,point.androidWeight,point.iosWeight,point.androidMonthly,point.iosMonthly]),{type:"stacked",columns:[1,2],colors:["001391","85C8FF"]});
         }

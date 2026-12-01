@@ -81,7 +81,7 @@ test('annual charts are stacked before indicators and removed from monthly; loca
   const graph=app.slice(app.indexOf('    const annualTrendLabels='),app.indexOf('    function annualPeriodLabel('));
   assert.doesNotMatch(graph,/callServer|fetchReviewData|fetchTrends|await |google\.script/);
   assert.match(graph,/models\.has\(key\)/);assert.match(graph,/D\.annualRatingTrendModel\(annualTrends,state\.snapshot/);
-  assert.match(graph,/view\.points\.map\(point=>\[point\.month,point\.monthly,point\.accumulated\]\)/);
+  assert.match(graph,/view\.points\.map\(point=>\[point\.month,point\.monthly,point\.accumulated,annualClosingMethodLabel\(point\.closingMethod\)\]\)/);
   assert.match(graph,/point\.androidVolume,point\.iosVolume,point\.volume,point\.androidWeight,point\.iosWeight/);
   assert.match(graph,/type:"stacked",columns:\[1,2\]/);
   assert.match(app,/annualRatingScopeKey=scope=>JSON\.stringify\(\[scope\.country,state\.meta\?\.dataDate/);
@@ -99,4 +99,42 @@ test('Excel stacked chart references only count columns, preserves exact weight 
   assert.match(chart,/\$B\$4:\$B\$6/);assert.match(chart,/\$C\$4:\$C\$6/);assert.doesNotMatch(chart,/\$D\$4|\$E\$4/);
   assert.match(sheet,/<c r="B4"><v>40<\/v><\/c>/);assert.match(sheet,/<c r="C4"><v>20<\/v><\/c>/);assert.doesNotMatch(sheet,/r="B5"|r="C5"|r="E5"/);
   assert.match(sheet,new RegExp(`<c r="E4"><v>${rows[0][4]}</v></c>`));
+});
+
+const selected={country:'TR',platform:'ALL',app:'BBVA Empresas'};
+const closeRow=(platform,month,ratingEom,ratingCountEom,extra={})=>({appKey:platform,platform,month,ratingEom,ratingCountEom,isBbva:true,countryCode:'TR',...extra});
+test('annual published closing series survives first observation, unchanged counts, missing base, shared Android and no paired monthly estimates',()=>{
+ const rows=[closeRow('iOS','2026-07',4.2,100),closeRow('iOS','2026-08',4.3,120),closeRow('iOS','2026-09',4.3,120),closeRow('iOS','2026-10',4.4,140),closeRow('iOS','2026-11',4.5,160),closeRow('Android','2026-07',4.6,null),closeRow('Android','2026-08',4.65,null),closeRow('Android','2026-09',4.7,null),closeRow('Android','2026-10',4.71,null),closeRow('Android','2026-11',4.75,null),closeRow('Huawei','2026-11',1,9999)];
+ const metadata=[{appKey:'Android',volumeScope:'SHARED_LISTING',volumeMarkets:3}];
+ const original=plain(rows),model=D.annualRatingTrendModel(rows,metadata,selected,'2026-12');
+ assert.deepEqual(plain(model.views.map(v=>v.id)),['ALL','iOS','Android']);
+ const [all,ios,android]=model.views;
+ for(let i=6;i<=10;i++){
+   assert.equal(android.points[i].accumulated,rows[i-1].ratingEom);assert.equal(android.points[i].monthly,null);assert.equal(android.points[i].closingMethod,'DIRECT');
+   near(all.points[i].accumulated,(ios.points[i].accumulated+android.points[i].accumulated)/2);assert.equal(all.points[i].closingMethod,'SIMPLE');assert.equal(all.points[i].monthly,null);assert.equal(all.points[i].volume,null);
+ }
+ assert.equal(all.points[11].accumulated,null);assert.equal(all.points[5].accumulated,null);assert.equal(ios.points[8].monthly,null);assert.deepEqual(plain(rows),original);
+});
+test('annual rating and weights use independent actual closes and comparable monthly cohort; later missing volumes leave only the closing series',()=>{
+ const rows=[closeRow('iOS','2026-07',4,100,{countryPlatformWeight:30}),closeRow('Android','2026-07',4.5,200,{countryPlatformWeight:70}),closeRow('iOS','2026-08',4.1,120,{countryPlatformWeight:30}),closeRow('Android','2026-08',(4.5*200+4*40)/240,240,{countryPlatformWeight:70}),closeRow('iOS','2026-09',4.15,140,{countryPlatformWeight:30}),closeRow('Android','2026-09',4.45,240,{countryPlatformWeight:70})];
+ const all=D.annualRatingTrendModel(rows,[],selected,'2026-09').views[0];
+ near(all.points[6].accumulated,4*.3+4.5*.7);assert.equal(all.points[6].volume,null);
+ near(all.points[7].monthly,(4.6*20+4*40)/60);near(all.points[7].accumulated,4.1*.3+rows[3].ratingEom*.7);assert.equal(all.points[7].volume,60);near(all.points[7].androidWeight,200/3);
+ near(all.points[8].accumulated,4.15*.3+4.45*.7);assert.equal(all.points[8].monthly,null);assert.equal(all.points[8].volume,null);assert.equal(all.points[8].closingMethod,'CATALOG');
+ const noCatalog=rows.map(({countryPlatformWeight,...row})=>row);const p=D.annualRatingTrendModel(noCatalog,[],selected,'2026-09').views[0].points[8];near(p.accumulated,(4.15*140+4.45*240)/380);assert.equal(p.closingMethod,'VOLUME');
+ const missingClose=rows.filter(row=>!(row.platform==='Android'&&row.month==='2026-09'));
+ assert.equal(D.annualRatingTrendModel(missingClose,[],selected,'2026-09').views[0].points[8].accumulated,null);
+});
+test('selector keeps published-rating-only platform and excludes platforms without any observations; accumulated-only line retains green style',()=>{
+ const rows=[closeRow('Android','2026-11',4.77,null,{volumeScope:'SHARED_LISTING'}),closeRow('Huawei','2026-11',5,1)];
+ const m=D.annualRatingTrendModel(rows,[],selected,'2026-11');assert.deepEqual(plain(m.views.map(v=>v.id)),['Android']);
+ const series=[{label:'monthly',color:'#001391',points:[]},{label:'accumulated',dashed:true,color:'#024700',points:m.views[0].points.map(p=>({month:p.month,value:p.accumulated}))}];
+ const chart=C.lineChart(series,{months:m.periods,format:(v,n)=>v.toFixed(n),monthLabel:String,centerCategories:true,connectGaps:false});assert.match(chart.svg,/stroke="#024700"/);assert.match(chart.svg,/stroke-dasharray="6 4"/);assert.equal((chart.svg.match(/class="chart-point"/g)||[]).length,1);assert.doesNotMatch(chart.svg,/stroke="#001391"/);
+});
+
+test('historical shared counts cannot enter territorial closing weights even if current metadata says independent',()=>{
+ const rows=[closeRow('iOS','2026-11',4,100),closeRow('Android','2026-11',5,10000,{volumeScope:'SHARED_LISTING',volumeMarkets:2})];
+ const metadata=[{appKey:'Android',volumeScope:'MARKET',volumeMarkets:1}];
+ const point=D.annualRatingTrendModel(rows,metadata,selected,'2026-11').views[0].points[10];
+ assert.equal(point.accumulated,4.5);assert.equal(point.closingMethod,'SIMPLE');assert.equal(point.volume,null);
 });

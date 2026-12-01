@@ -349,12 +349,57 @@
       });
       return {period,platforms,volume:combined?.volume??platforms[0]?.volume??null,weightedRating:combined?.monthly??null};
     }
+    // Actual closing ratings are independent of new-rating estimation. Include
+    // shared storefront ratings, but never use their unallocated local counts
+    // as territorial weights. Prefer complete catalogue weights, then complete
+    // accumulated counts, then a clearly identified simple average.
+    function annualClosingRating(rows,globalScope){
+      if(!rows.length)return {value:null,method:null};
+      if(rows.length===1)return {value:rows[0].ratingEom,method:"DIRECT"};
+      const field=globalScope?"groupUserWeight":"countryPlatformWeight";
+      if(rows.every(row=>finite(row[field])&&row[field]>0)){
+        const total=sum(rows.map(row=>row[field]));
+        return {value:sum(rows.map(row=>row.ratingEom*row[field]))/total,method:"CATALOG"};
+      }
+      const independent=rows.filter(row=>row.volumeScope!=="SHARED_LISTING"&&!(row.volumeMarkets>1));
+      // A partial set of weights would silently exclude a platform.
+      if(independent.length===rows.length&&rows.every(row=>Number.isSafeInteger(row.ratingCountEom)&&row.ratingCountEom>0)){
+        const total=sum(rows.map(row=>row.ratingCountEom));
+        return {value:sum(rows.map(row=>row.ratingEom*row.ratingCountEom))/total,method:"VOLUME"};
+      }
+      return {value:mean(rows.map(row=>row.ratingEom)),method:"SIMPLE"};
+    }
     function annualRatingTrendModel(trends,snapshot,selection,period){
       if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(period||""))return {periods:[],views:[]};
       const year=period.slice(0,4),length=Number(period.slice(5,7));
       const periods=Array.from({length},(_,i)=>`${year}-${String(i+1).padStart(2,"0")}`);
       const history=monthlyNewReviewHistory(trends,snapshot,selection,period,length);
-      return ratingTrendModel(history,periods);
+      const paired=ratingTrendModel(history,periods);
+      const byView=new Map(paired.views.map(view=>[view.id,view.points]));
+      const metadata=new Map((snapshot||[]).map(row=>[row.appKey,row]));
+      const closingByMonth=new Map();
+      for(const row of monthlyVoiceRows(trends,selection)){
+        if(!isCriticalPlatform(row.platform)||row.month<periods[0]||row.month>period||!finite(row.ratingEom)||row.ratingEom<1||row.ratingEom>5)continue;
+        if(!closingByMonth.has(row.month))closingByMonth.set(row.month,new Map());
+        const listings=closingByMonth.get(row.month);
+        if(listings.has(row.appKey))continue;
+        const meta=metadata.get(row.appKey);
+        const shared=row.volumeScope==="SHARED_LISTING"||meta?.volumeScope==="SHARED_LISTING"||row.volumeMarkets>1||meta?.volumeMarkets>1;
+        listings.set(row.appKey,{...row,volumeScope:shared?"SHARED_LISTING":row.volumeScope||meta?.volumeScope});
+      }
+      const globalScope=selection.country==="ALL",views=[];
+      for(const id of ["ALL","iOS","Android"]){
+        const points=periods.map((month,i)=>{
+          const source=[...(closingByMonth.get(month)?.values()||[])];
+          const rows=id==="ALL"?source:source.filter(row=>row.platform===id);
+          const both=rows.some(row=>row.platform==="iOS")&&rows.some(row=>row.platform==="Android");
+          const closing=annualClosingRating(id==="ALL"&&!both?[]:rows,globalScope);
+          const base=byView.get(id)?.[i]||{monthly:null,volume:null,iosVolume:null,androidVolume:null,iosWeight:null,androidWeight:null,iosMonthly:null,androidMonthly:null};
+          return {...base,month,accumulated:closing.value,closingMethod:closing.method};
+        });
+        if(points.some(point=>finite(point.monthly)||finite(point.accumulated)))views.push({id,points});
+      }
+      return {periods,views};
     }
     function monthlyVoiceScope(row){
       return row.volumeScope==="SHARED_LISTING"?"Ficha Android multipaís":"Ficha independiente";
