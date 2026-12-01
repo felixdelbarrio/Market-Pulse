@@ -35,6 +35,11 @@ function filterBindings({ crypto, sessionStorage, browserCountry = "ES" } = {}) 
   });
   const script = clientScript(read('App')).replace(/\}\)\(\);\s*$/, `
     renderEvolution = () => calls.push({...monthlyFilters});
+    renderGeographyTabs = (_target,_codes,_country,onSelect) => {globalThis.selectGeography=onSelect};
+    trackUsage=()=>{};
+    loadTrends=()=>calls.push({country:state.country,app:state.evolutionApp,year:state.periodYear,month:state.periodMonth,...monthlyFilters});
+    globalThis.marketTabs=()=>renderDashboardMarkets("evolution");
+    globalThis.commentTabs=()=>renderReviewMarkets({},reviewScope());
     loadReviews = () => calls.push({ page: 0, ...reviewScope() });
     loadAnalytics = (localOnly=false) => calls.push({ ...annualScope(), entity: analyticsEntity, localOnly });
     renderAdminSubscribers = rows => calls.push(adminSubscriberFilterRows(rows).map(row => row.email));
@@ -50,7 +55,7 @@ function filterBindings({ crypto, sessionStorage, browserCountry = "ES" } = {}) 
     globalThis.sessionId = usageSessionId;
   })();`);
   vm.runInContext(script, context);
-  return { bindings, calls, handlers, setup: context.setup, openCohort: context.openCohort, sessionId: context.sessionId };
+  return { bindings, calls, handlers, setup: context.setup, openCohort: context.openCohort, sessionId: context.sessionId,marketTabs:context.marketTabs,commentTabs:context.commentTabs,selectGeography:code=>context.selectGeography(code) };
 }
 
 const copy = value => JSON.parse(JSON.stringify(value));
@@ -93,7 +98,7 @@ test('comments resolve an unsupported browser market and global drill-downs to o
   assert.equal(calls.at(-1).country,'ES');
 });
 
-test('annual filters use the browser country and reset the KPI app on year changes', () => {
+test('annual filters use the browser country and preserve the KPI app until scoped validation', () => {
   const { bindings, calls, handlers, setup } = filterBindings();
   setup({scope:{country:'MX',platform:'Android'}});
   const analytics = bindings['analytics-filters'], initial = analytics.initial();
@@ -105,7 +110,7 @@ test('annual filters use the browser country and reset the KPI app on year chang
   analytics.commit({...analytics.applied(),year});
   assert.deepEqual(copy(calls), [
     {...initial,entity:'Banco Central',localOnly:true},
-    {...initial,year,entity:'BBVA Empresas',localOnly:false}
+    {...initial,year,entity:'Banco Central',localOnly:false}
   ]);
 });
 
@@ -214,7 +219,7 @@ test('monthly audience and inference are applied and reset independently of annu
 });
 
 
-test('annual tooltips share one set of dismissal handlers across chart redraws', () => {
+test('annual and monthly tooltips share one set of dismissal handlers across chart redraws', () => {
   function surface() {
     const listeners = new Map();
     return {
@@ -243,8 +248,8 @@ test('annual tooltips share one set of dismissal handlers across chart redraws',
       observe(chart) { observed.push(chart); }
     }
   });
-  assert.deepEqual(observed, [rating]);
-  for (const chart of [rating]) {
+  assert.deepEqual(observed, [rating, nps]);
+  for (const chart of [rating, nps]) {
     for (const event of ['pointerleave', 'pointercancel', 'touchcancel', 'focusout']) {
       chart.emit('focusin', { target });
       assert.equal(visible, true);
@@ -261,4 +266,23 @@ test('annual tooltips share one set of dismissal handlers across chart redraws',
     close();
     assert.equal(visible, false);
   }
+});
+
+test('monthly geography changes retain selected application, year, month, audience and inference',()=>{
+ const {bindings,calls,setup,marketTabs,selectGeography}=filterBindings();
+ setup({scope:{country:'ES',meta:{countries:[{code:'ES'},{code:'MX'}]},evolutionApp:'BBVA Empresas',periodYear:'2025',periodMonth:'10'}});
+ const monthly=bindings['evolution-filters'];monthly.commit({...monthly.applied(),audience:'BEI',inferGeography:'NO'});
+ marketTabs();selectGeography('MX');assert.deepEqual(copy(calls.at(-1)),{country:'MX',app:'BBVA Empresas',year:'2025',month:'10',audience:'BEI',inferGeography:'NO'});
+});
+test('comment geography tabs preserve audience, dates, inference and sentiment',()=>{
+ const {calls,setup,commentTabs,selectGeography}=filterBindings();
+ const cohort={country:'ES',app:'BBVA Empresas',platform:'iOS',start:'2026-09-01',end:'2026-09-30',audience:'BEI',inferGeography:'NO',segment:'DETRACTOR',topic:'login',reviewKey:'a'};
+ setup({scope:{country:'ES',meta:{countries:[{code:'ES'},{code:'MX'}]}},cohort});commentTabs();selectGeography('MX');
+ assert.deepEqual(copy(calls.at(-1)),{page:0,...cohort,country:'MX',reviewKey:''});
+});
+test('annual geography change retains selected application, year, audience and inference before validation',()=>{
+ const {bindings,calls,handlers,setup}=filterBindings();setup({scope:{country:'ES'}});
+ const annual=bindings['analytics-filters'];handlers.get('analytics-entity:change')({target:{value:'Banco Central'}});
+ annual.commit({...annual.applied(),year:'2025',audience:'BEI',inferGeography:'NO',country:'MX'});
+ assert.deepEqual(copy(calls.at(-1)),{country:'MX',year:'2025',audience:'BEI',inferGeography:'NO',entity:'Banco Central',localOnly:false});
 });

@@ -386,10 +386,10 @@ test("modular client JavaScript compiles and Index composes every layer", () => 
   assert.doesNotMatch(evolutionMarkup, /id="new-review-impact"/);
   assert.doesNotMatch(charts, /function monthlyMatrix|function newReviewImpact/);
   assert.doesNotMatch(charts, /new-review-mini|new-review-unavailable|new-review-platform-card/);
-  assert.match(app, /monthlyNewReviewHistory\(published,state\.snapshot,selected,period,limit,mobileViewport\.matches\)/);
+  assert.match(app, /monthlyNewReviewHistory\(published,state\.snapshot,selected,period,6\)/);
   assert.doesNotMatch(charts, /platformBadge/);
   assert.match(app, /const mobileViewport=window\.matchMedia\("\(max-width:780px\)"\)/);
-  assert.match(app, /monthlyRatingMatrix\(published,state\.snapshot,selected,period,limit,mobileViewport\.matches\)/);
+  assert.match(app, /monthlyRatingMatrix\(published,state\.snapshot,selected,period,6\)/);
   assert.match(app, /const compactInteger=/);
   assert.match(app, /const limit=mobileViewport\.matches\?2:6/);
   assert.doesNotMatch(charts, /Cierre mensual|<span>\/ 5<\/span>/);

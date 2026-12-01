@@ -11,7 +11,7 @@ const response=(total=9)=>({annual:{total,topHelpful:[{key:'p',rating:5},{key:'d
 function fixture(enabled,manualRatings=false){
   let now=0;
   const nodes=new Map(),calls=[],matrix=[],indicators=[],retries=[],ratings=[],nps=[],ratingCalls=[];
-  const node=id=>{if(!nodes.has(id))nodes.set(id,{id,innerHTML:'',textContent:'',options:[{}],setAttribute(){},querySelector(){return null},replaceChildren(){this.innerHTML=''}});return nodes.get(id)};
+  const node=id=>{if(!nodes.has(id))nodes.set(id,{id,innerHTML:'',textContent:'',options:[{}],dataset:{},classList:{add(){},remove(){},toggle(){}},setAttribute(){},querySelector(){return null},replaceChildren(){this.innerHTML=''}});return nodes.get(id)};
   const rpc=(method,scope)=>new Promise((resolve,reject)=>calls.push({method,scope:plain(scope),resolve,reject}));
   const trendRpc=()=>manualRatings?new Promise((resolve,reject)=>ratingCalls.push({resolve,reject})):Promise.resolve([]);
   const context=vm.createContext({trendRpc,Date:class extends Date{static now(){return now}},rpc,matrix,indicators,retries,ratings,nps,enabled,performance:{now:()=>1},navigator:{language:'es-ES',languages:['es-ES']},document:{getElementById:node,addEventListener(){},visibilityState:'visible'},window:{matchMedia:()=>({matches:false}),MarketsDomain:{finite:Number.isFinite},MarketsUI:{loading:String,option:String},MarketsCharts:{},MarketsTheme:{}}});
@@ -133,4 +133,24 @@ test('rating history populates the annual app selector even while both review pa
   f.calls[0].resolve(pending());f.calls[1].resolve(pending());await initial;await tick();
   assert.match(f.node('analytics-entity').innerHTML,/BBVA Empresas/);
   assert.deepEqual(f.retries.map(x=>x.id).sort(),['review-annual','review-heatmap']);
+});
+
+test('changing audience, inference, year or entity reuses the loaded rating history of the same country',async()=>{
+  const f=fixture(false,true),initial=f.ui.load();
+  f.ratingCalls[0].resolve([]);f.calls[0].resolve(response());f.calls[1].resolve(response());await initial;
+  const filters=f.ui.scope({country:'ES',year:'2025',audience:'',inferGeography:'YES'});
+  assert.equal(f.ratingCalls.length,1);assert.equal(f.calls.length,4);
+  f.calls[2].resolve(response());f.calls[3].resolve(response());await filters;
+  const entity=f.ui.entity('Banco Rival');assert.equal(f.ratingCalls.length,1);assert.equal(f.calls.length,5);
+  f.calls[4].resolve(response());await entity;
+  assert.equal(f.ratings.at(-1).app,'Banco Rival');assert.equal(f.ratings.at(-1).scope.year,'2025');
+});
+
+test('a slow rating response from a superseded geography cannot replace the current chart',async()=>{
+  const f=fixture(false,true),old=f.ui.load();
+  const current=f.ui.scope({country:'MX',year:'2026',audience:'',inferGeography:'YES'});
+  assert.equal(f.ratingCalls.length,2);
+  f.ratingCalls[1].resolve([]);f.calls[2].resolve(response());f.calls[3].resolve(response());await current;
+  f.ratingCalls[0].resolve([]);f.calls[0].resolve(response());f.calls[1].resolve(response());await old;await tick();
+  assert.equal(f.ratings.length,1);assert.equal(f.ratings[0].scope.country,'MX');
 });
