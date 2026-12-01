@@ -156,6 +156,46 @@ function marketsMetadataAuditHasFindings_(audit) {
     .some(field => audit[field] > 0);
 }
 
+/** One compact row per committed batch, not per observed review. No authors, text or review IDs. */
+function marketsMetadataAuditRow_(state, platform, listing, diagnostic, details) {
+  const { fromPage = '', toPage = '', status, windowStatus = '', updated = 0, affectedMonths = [] } = details;
+  return [new Date().toISOString(), marketsReviewDigest_([state.runId, state.listing, fromPage, toPage, status, state.pages]),
+    state.runId, state.day, platform, listing.appKey, listing.countryCode, status, fromPage, toPage,
+    state.windowPages, windowStatus, updated, affectedMonths.join(','),
+    ...MARKETS_METADATA_AUDIT_FIELDS.map(field => Number(diagnostic[field]) || 0)];
+}
+
+/** A retry after an uncertain Sheet write must not duplicate a batch or advance its cursor twice. */
+function writeMarketsMetadataAudit_(ss, row) {
+  const name = MARKETS_CONFIG.sheets.metadataAudit, headers = MARKETS_CONFIG.headers.metadataAudit;
+  if (row.length !== headers.length || !row[1]) throw new Error('Registro de conciliación incompatible.');
+  const existing = ss.getSheetByName(name);
+  const sheet = existing || ss.insertSheet(name);
+  ensureCurrentSheetContract_(sheet, headers);
+  if (sheet.getLastRow() === 1) applyTableStyle_(sheet, headers.length);
+  const total = sheet.getLastRow() - 1;
+  const matches = total ? sheet.getRange(2, 2, total, 1).createTextFinder(row[1]).matchEntireCell(true).matchCase(true).findAll() : [];
+  if (matches.length > 1) throw new Error('Identificador de conciliación duplicado.');
+  const start = matches.length ? matches[0].getRow() : sheet.getLastRow() + 1;
+  if (!matches.length) {
+    ensureSheetCapacity_(sheet, start, headers.length);
+    // Preserve ISO timestamps/months and leading zeros; escape literal strings as in the log archives.
+    sheet.getRange(start, 1, 1, headers.length).setNumberFormat('@').setValues([row.map(marketsReviewLiteral_)]);
+    SpreadsheetApp.flush();
+  }
+  if (JSON.stringify(sheet.getRange(start, 1, 1, headers.length).getValues()[0]) !== JSON.stringify(row)) {
+    throw new Error('No se pudo verificar el registro de conciliación.');
+  }
+}
+
+function commitMarketsMetadataAudit_(ss, properties, key, state, day) {
+  writeMarketsMetadataAudit_(ss, state.pendingAudit);
+  delete state.pendingAudit;
+  state.complete = state.done >= state.total;
+  if (state.complete) state.completedDay = day;
+  properties.setProperty(key, JSON.stringify(state));
+}
+
 function advanceMarketsReviewMetadata_(platform, now, manual = false) {
   const android = platform === 'Android';
   const properties = PropertiesService.getScriptProperties();
@@ -170,7 +210,13 @@ function advanceMarketsReviewMetadata_(platform, now, manual = false) {
   try {
     const previous = safeJsonParse_(properties.getProperty(key) || 'null');
     if (!manual && previous?.auditVersion === MARKETS_METADATA_AUDIT_VERSION && previous.complete && previous.completedDay === day) return false;
-    const ss = openMarketsSpreadsheet_(), sheet = marketsReviewSheet_(ss);
+    const ss = openMarketsSpreadsheet_();
+    // Replay the durable journal before reading another store, even across a day or catalog change.
+    if (previous?.pendingAudit) {
+      commitMarketsMetadataAudit_(ss, properties, key, previous, day);
+      return true;
+    }
+    const sheet = marketsReviewSheet_(ss);
     if (marketsReviewWidth_(sheet) !== MARKETS_REVIEW_METADATA_COLUMN) throw new Error('Falta la columna store_metadata.');
     const listings = marketsReviewRecoveryListings_(ss).filter(app => app.platform === platform)
       .sort((a, b) => ((android ? a.packageName : a.appId) + '|' + a.countryCode).localeCompare((android ? b.packageName : b.appId) + '|' + b.countryCode));
@@ -179,6 +225,7 @@ function advanceMarketsReviewMetadata_(platform, now, manual = false) {
     const signature = marketsReviewDigest_([limit, listings.map(app => [android ? app.packageName : app.appId, app.countryCode, app.appKey])]);
     const state = previous && !previous.complete && previous.auditVersion === MARKETS_METADATA_AUDIT_VERSION && previous.signature === signature
       ? previous : { auditVersion: MARKETS_METADATA_AUDIT_VERSION, signature, day, listing: 0, page: 0, token: '', pages: 0, done: 0, updated: 0, audit: newMarketsMetadataAudit_() };
+    if (!state.runId) state.runId = Utilities.getUuid();
     state.total = listings.length;
     state.windowPages = limit;
     state.audit = { ...newMarketsMetadataAudit_(), ...state.audit };
@@ -238,6 +285,11 @@ function advanceMarketsReviewMetadata_(platform, now, manual = false) {
         state.lastStorefront = { ...scope, checkedAt: new Date().toISOString(), completeWindow: !scope.limitedListings && !scope.paginationWarnings && !scope.rejected };
         delete state.currentStorefront;
       }
+      state.pendingAudit = marketsMetadataAuditRow_(state, platform, listing, diagnostic, {
+        status: 'CHECKED', fromPage: page - pages + 1, toPage: page, updated: batch.updated,
+        affectedMonths: batch.affectedMonths,
+        windowStatus: finished ? (state.lastStorefront.completeWindow ? 'END_OF_FEED' : 'PARTIAL_WINDOW') : 'CONTINUATION'
+      });
       state.pages += pages;
       state.page = finished ? 0 : page;
       state.token = finished ? '' : token;
@@ -269,6 +321,9 @@ function advanceMarketsReviewMetadata_(platform, now, manual = false) {
       state.audit.failedListings++;
       delete state.currentStorefront;
       state.lastFinding = { appKey: listing.appKey, country: listing.countryCode, checkedAt: new Date().toISOString(), failedListings: 1 };
+      state.pendingAudit = marketsMetadataAuditRow_(state, platform, listing, { failedListings: 1 }, {
+        status: 'LISTING_FAILED', fromPage: (state.page || 0) + 1, windowStatus: 'UNAVAILABLE'
+      });
       console.warn('review-metadata-audit: ' + JSON.stringify({ platform, appKey: listing.appKey, country: listing.countryCode, failedListings: 1 }));
       state.listing++;
       state.page = 0;
@@ -277,11 +332,13 @@ function advanceMarketsReviewMetadata_(platform, now, manual = false) {
     } finally {
       delete state.runningUntil;
       state.done = state.listing;
-      state.complete = state.done >= state.total;
+      // Save the next cursor and pending row together. Completion is not reported until the row is durable.
+      state.complete = !state.pendingAudit && state.done >= state.total;
       if (state.complete) state.completedDay = day;
       state.updatedAt = new Date().toISOString();
       if (JSON.stringify([state.listing, state.page, state.pages]) !== progressBefore) state.lastProgressAt = state.updatedAt;
       properties.setProperty(key, JSON.stringify(state));
+      if (state.pendingAudit) commitMarketsMetadataAudit_(ss, properties, key, state, day);
     }
     return true;
   } finally {
