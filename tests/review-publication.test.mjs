@@ -29,13 +29,9 @@ test('snapshot freshness follows publication and compatible revisions with a bou
   assert.equal(check(['11', 'rules', 'catalog'], { publishedAt: undefined }), null);
   assert.equal(check(['11', 'rules', 'catalog'], {}, { MARKETS_REVIEW_STALE_MAX_SECONDS: '1799' }), null);
   assert.equal(check(['11', 'rules', 'catalog'], { end: '2026-11-20' }), null);
-  assert.equal(api.marketsReviewSnapshotState_(snapshot, 'nps', {}, {}, snapshot.npsVersions, {}, now).freshness, 'fresh');
-  const edited = { ...snapshot, audienceRevision: 'new-rules' };
-  const filteredVersions = [...snapshot.npsVersions, ['RELEVANCE_RULES', 'new-rules']];
-  assert.equal(api.marketsReviewSnapshotState_(snapshot, 'nps', { audience: 'BEI' }, {}, filteredVersions, {}, now), null);
-  assert.equal(api.marketsReviewSnapshotState_(edited, 'nps', { audience: 'BEI' }, {}, filteredVersions, {}, now).freshness, 'fresh');
-  assert.equal(api.marketsReviewSnapshotState_(edited, 'nps', {}, {}, snapshot.npsVersions, {}, now).freshness, 'fresh');
-
+  const filteredVersions = [...snapshot.versions, ['RELEVANCE_RULES', 'new-rules']];
+  assert.equal(check(filteredVersions), null);
+  assert.equal(check(filteredVersions, { versions: filteredVersions }).freshness, 'fresh');
 });
 
 function publication({ failShard = false, changed = false, competing = false, corrupt = false } = {}) {
@@ -236,42 +232,6 @@ test('featured newsletter reviews share exact scopes, deduplicate keys and escap
   assert.equal(api.renderMarketsNewsletterFeatured_({ featuredReviews: selected }, 'CO'), '');
 });
 
-test('NPS ranking usa el mismo balance mensual con las muestras de iOS y Android por país y aplicación', () => {
-  const api = runtime();
-  const entity = 'Example';
-  const row = (platform, rating) => ({ platform, rating, entities: [entity], date: '2026-11-01' });
-  const android = [row('Android', 1), row('Android', 1), row('Android', 4)];
-  const ios = [row('iOS', 5)];
-  const monthly = api.summarizeMarketsReviewNps_([...android, ...ios])[0];
-  const platformPoints = [android, ios, [row('Huawei', 5)]].flatMap(rows =>
-    api.summarizeMarketsReviewNps_(rows).map(point => ({ ...point, platform: rows[0].platform, country: 'ES' })));
-  const ranked = api.consolidateMarketsReviewRanking_([...platformPoints,
-    { ...platformPoints[1], country: 'MX' }, { ...platformPoints[1], entity: 'Other' }]);
-  assert.equal(ranked.length, 3);
-  assert.equal(ranked[0].total, monthly.total);
-  assert.equal(ranked[0].balance, monthly.balance);
-  assert.equal(ranked[0].balance, -25);
-  assert.equal(ranked[1].balance, 100);
-  assert.equal(ranked[2].balance, 100);
-});
-
-test('NPS ranking keeps zero and negative scores, deterministic ties and absent samples', () => {
-  const window = {};
-  const html = fs.readFileSync(new URL('../src/Domain.html', import.meta.url), 'utf8');
-  const source = html.match(/^<script>([\s\S]*)<\/script>\s*$/i)[1];
-  vm.runInNewContext(source, { window });
-  const rows = [
-    { appName: 'Missing', rating: 0, total: 0 }, { appName: 'Negative', rating: -60, total: 5 },
-    { appName: 'Zero', rating: 0, total: 8 }, { appName: 'Positive B', rating: 40, total: 5 },
-    { appName: 'Positive A', rating: 40, total: 10 }
-  ];
-  const ranked = window.MarketsDomain.rankReviewNpsRows(rows);
-  assert.deepEqual(Array.from(ranked, row => row.appName), ['Positive A', 'Positive B', 'Zero', 'Negative', 'Missing']);
-  assert.deepEqual(Array.from(ranked, row => row.computedRank), [1, 1, 3, 4, null]);
-  assert.equal(ranked.at(-1).rating, null);
-  assert.equal(window.MarketsDomain.rankReviewNpsRows(rows.filter(row => row.total === 8))[0].computedRank, 1);
-});
-
 function migrationFixture() {
   const properties = new Map([['MARKETS_REVIEW_SOURCE_GENERATION', 'source-1']]);
   const props = { getProperty: key => properties.get(key) ?? null, setProperty: (key, value) => properties.set(key, value),
@@ -438,10 +398,10 @@ test('requested scopes are deduplicated, bounded and never persist free text', (
   api.marketsReviewDigest_ = JSON.stringify;
   const filters = { country: 'ES', platform: 'ALL', year: '2026', audience: 'BEI' };
   const window = { start: '2026-01-01', end: '2026-11-21', recent: '2026-01-01' };
-  api.queueMarketsReviewSnapshotRefresh_(filters, window, 'nps');
-  api.queueMarketsReviewSnapshotRefresh_({ ...filters }, window, 'nps');
+  api.queueMarketsReviewSnapshotRefresh_(filters, window, 'analytics');
+  api.queueMarketsReviewSnapshotRefresh_({ ...filters }, window, 'analytics');
   assert.equal(JSON.parse(values.get('MARKETS_REVIEW_REQUESTED_SCOPES')).length, 1);
-  for (let year = 2025; year > 2013; year--) api.queueMarketsReviewSnapshotRefresh_({ ...filters, year: String(year) }, window, 'nps');
+  for (let year = 2025; year > 2013; year--) api.queueMarketsReviewSnapshotRefresh_({ ...filters, year: String(year) }, window, 'analytics');
   assert.equal(JSON.parse(values.get('MARKETS_REVIEW_REQUESTED_SCOPES')).length, 8);
   api.queueMarketsReviewSnapshotRefresh_({ ...filters, search: 'private text' }, window);
   assert.ok(!values.get('MARKETS_REVIEW_REQUESTED_SCOPES').includes('private text'));
@@ -453,17 +413,15 @@ test('a published library engine decouples local label translations from analyti
   const properties = { MARKETS_REVIEWS_GENERATION: 'derived', MARKETS_REVIEW_SOURCE_GENERATION: 'source',
     MARKETS_FUNCTIONAL_REVISION: 'catalog', MARKETS_FUNCTIONAL_TRANSLATIONS_REVISION: 'labels-1' };
   const legacy = api.marketsReviewVersions_(properties, 'apps');
-  const nps = api.marketsReviewNpsVersions_(properties, 'apps');
   properties.MARKETS_FUNCTIONAL_TRANSLATIONS_REVISION = 'labels-2';
   assert.notEqual(JSON.stringify(api.marketsReviewVersions_(properties, 'apps')), JSON.stringify(legacy));
   properties.MARKETS_REVIEW_SNAPSHOT_POINTER = JSON.stringify({ engine: { engine: 'EDCCatalogClassifier', pins: { expectedRulesRevision: 'pinned' } } });
   const active = api.marketsReviewVersions_(properties, 'apps');
   properties.MARKETS_FUNCTIONAL_TRANSLATIONS_REVISION = 'labels-3';
   assert.equal(JSON.stringify(api.marketsReviewVersions_(properties, 'apps')), JSON.stringify(active));
-  assert.equal(JSON.stringify(api.marketsReviewNpsVersions_(properties, 'apps')), JSON.stringify(nps));
 });
 
-test('a failed metadata write invalidates the in-flight build without invalidating source NPS', () => {
+test('a failed metadata write invalidates the in-flight build without invalidating the source generation', () => {
   const api = runtime({ safeJsonParse_: JSON.parse, trimString_: value => String(value ?? '').trim() });
   vm.runInContext(fs.readFileSync(new URL('../src/53_PlayReviews.gs', import.meta.url), 'utf8'), api);
   const row = [JSON.stringify(['Android', 'package', 'review']), '', 'ES', 'Android', 'package', 'review',

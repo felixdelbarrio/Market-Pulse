@@ -731,8 +731,8 @@ function marketsReviewSnapshotRefreshDue_(properties, now) {
   if (properties.getProperty('MARKETS_REVIEW_SNAPSHOT_REPAIR')) return true;
   const migration = safeJsonParse_(properties.getProperty('MARKETS_FUNCTIONAL_MIGRATION') || 'null');
   if (migration?.ready && !migration.complete && published?.engine?.sheet !== migration.sheet) return true;
-  const ss = openMarketsSpreadsheet_(), reviewNpsEnabled = readMarketsReviewNpsEnabled_(ss);
-  if (!Array.isArray(published?.versions) || !marketsReviewSnapshotCapabilitiesMatch_(published, reviewNpsEnabled) || published.schema !== MARKETS_REVIEW_SNAPSHOT_SCHEMA ||
+  const ss = openMarketsSpreadsheet_();
+  if (!Array.isArray(published?.versions) || !marketsReviewSnapshotCapabilitiesMatch_(published) || published.schema !== MARKETS_REVIEW_SNAPSHOT_SCHEMA ||
       published.analyticsSourceVersion !== MARKETS_REVIEW_SOURCE_SCHEMA ||
       published.end !== Utilities.formatDate(now, MARKETS_CONFIG.timeZone, 'yyyy-MM-dd')) return true;
   if (published.audienceVersion !== MARKETS_REVIEW_AUDIENCE_VERSION) return true;
@@ -741,11 +741,11 @@ function marketsReviewSnapshotRefreshDue_(properties, now) {
     marketsAudienceCatalog_(ss).revision);
   const source = safeJsonParse_(properties.getProperty('MARKETS_REVIEW_ANALYTICS_SOURCE_POINTER') || 'null');
   const repair = properties.getProperty('MARKETS_REVIEW_ANALYTICS_SOURCE_REPAIR');
-  const uncovered = marketsReviewRequestedScopes_(properties, now.getTime(), reviewNpsEnabled).some(entry =>
+  const uncovered = marketsReviewRequestedScopes_(properties, now.getTime()).some(entry =>
     !published.requestedScopes?.includes(entry.id) && (source?.publishedAt === repair ||
-      !marketsReviewSourceCoversRequest_(source, entry, published.end, versions, reviewNpsEnabled)));
+      !marketsReviewSourceCoversRequest_(source, entry, published.end, versions)));
   return uncovered || JSON.stringify(published.versions) !== JSON.stringify(versions) ||
-    marketsReviewSourceRefreshDue_(properties, now.getTime(), published.end, versions, reviewNpsEnabled);
+    marketsReviewSourceRefreshDue_(properties, now.getTime(), published.end, versions);
 }
 
 function marketsReviewAuxiliaryTasks_(properties, settings, now, priority, capturesPending = false, recoverySlot = false, metadata = marketsReviewMetadataTasks_(properties, settings, now)) {

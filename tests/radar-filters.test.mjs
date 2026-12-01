@@ -145,22 +145,6 @@ test('telemetry replaces legacy insecure identifiers and reuses the secure ident
   assert.equal(filterBindings().sessionId(), '');
 });
 
-test('monthly balance does not bridge missing months and the legend matches the series color', () => {
-  const window = { MarketsUI: { esc: String } };
-  vm.runInNewContext(clientScript(read('Charts')), { window });
-  const { reviewBalance, reviewBalanceLegend } = window.MarketsCharts;
-  const chart = reviewBalance(['2026-07','2026-08','2026-09'], [{entity:'Banco Central',values:[0,null,40]}],
-    {monthLabel:String,fmt:String,width:400});
-  const [, path, color] = chart.match(/<path d="([^"]+)" stroke="([^"]+)" class="chart-line"/);
-  assert.equal(path.split('M').length - 1,2);
-  assert.doesNotMatch(path,/L/);
-  assert.doesNotMatch(chart,/data-month="2026-08"/);
-  assert.match(chart,/data-month="2026-09" data-value="40 pp"/);
-  const legend = reviewBalanceLegend([{entity:'Banco Central',total:19}],String);
-  assert.ok(legend.includes('background:' + color));
-  assert.doesNotMatch(legend,/<button/);
-});
-
 test('comments keep filters editable and ignore out-of-order results and errors after navigation', async () => {
   const nodes = new Map(), pending = [];
   const getNode = id => {
@@ -230,21 +214,6 @@ test('monthly audience and inference are applied and reset independently of annu
 });
 
 
-test('NPS tooltip chooses the nearest series, respects gaps and breaks ties in series order', () => {
-  const window = {};
-  vm.runInNewContext(clientScript(read('Charts')), { window });
-  const { closestReviewPoint } = window.MarketsCharts;
-  const a = { index: 0, x: 10, y: 10 };
-  const b = { index: 0, x: 10, y: 20 };
-  const next = { index: 1, x: 50, y: 10 };
-  const afterGap = { index: 2, x: 50, y: 10 };
-  assert.equal(closestReviewPoint([[a], [b]], 10, 19), b);
-  assert.equal(closestReviewPoint([[a], [b]], 10, 15), a);
-  assert.equal(closestReviewPoint([[a, next]], 30, 11), a);
-  assert.equal(closestReviewPoint([[a, afterGap]], 30, 11), null);
-  assert.equal(closestReviewPoint([[a], [b]], 10, 40), null);
-});
-
 test('annual tooltips share one set of dismissal handlers across chart redraws', () => {
   function surface() {
     const listeners = new Map();
@@ -274,8 +243,8 @@ test('annual tooltips share one set of dismissal handlers across chart redraws',
       observe(chart) { observed.push(chart); }
     }
   });
-  assert.deepEqual(observed, [rating, nps]);
-  for (const chart of [rating, nps]) {
+  assert.deepEqual(observed, [rating]);
+  for (const chart of [rating]) {
     for (const event of ['pointerleave', 'pointercancel', 'touchcancel', 'focusout']) {
       chart.emit('focusin', { target });
       assert.equal(visible, true);

@@ -189,7 +189,7 @@ test("functional review evidence uses catalog IDs, context and exclusions", () =
   assert.deepEqual(classify("No funciona"), []);
 });
 
-test("analytics applies sentiment and entity to gaps and examples, while monthly balance uses all stars", () => {
+test("analytics applies sentiment and entity to gaps and examples, with count-based block statistics", () => {
   const review = (key, date, rating, blocks, entities = ["BBVA Empresas"]) => ({
     key, date, rating, blocks, entities, title: "Transferencia bancaria", original: key
   });
@@ -207,14 +207,9 @@ test("analytics applies sentiment and entity to gaps and examples, while monthly
   assert.equal(result.entities[0].counts["03"], 2);
   assert.equal(result.entities[0].counts.general, 2);
   assert.deepEqual(JSON.parse(JSON.stringify(result.leadingBlock)), { id: "03", count: 2 });
-  assert.equal(result.monthly[0].total, 5);
-  assert.equal(result.monthly[0].balance, 100 * (1 - 4) / 5);
-  assert.equal(result.baseline.total, 1);
-  assert.equal(result.baseline.balance, -100);
-  assert.equal(result.baseline.end, "2026-10-11");
   assert.deepEqual(JSON.parse(JSON.stringify(result.deltas)), [
-    {id:"general",label:"Generalista",total:2,promoters:0,detractors:2,weight:200/3,balance:-100,gap:0},
-    {id:"03",label:"Transferencias",total:1,promoters:0,detractors:1,weight:100/3,balance:-100,gap:0}
+    {id:"general",label:"Generalista",total:2,promoters:0,detractors:2,weight:200/3,neutral:0},
+    {id:"03",label:"Transferencias",total:1,promoters:0,detractors:1,weight:100/3,neutral:0}
   ]);
   assert.equal(result.examples[1].review.key, "shared");
   assert.ok(result.examples.every(({review}) => review.rating <= 3 && review.entities.includes("BBVA Empresas")));
@@ -246,9 +241,9 @@ test("recent block statistics do not invent a historical baseline or sum duplica
   const rows = [{date:"2026-10-12",rating:3,entities:["Entidad"],blocks:["01","02"],title:"Una reseña",original:"Detalle"}];
   const result = api.summarizeMarketsReviewAnalytics_(rows, {"01":"Uno","02":"Dos"}, {entity:"Entidad"},
     {start:"2026-10-12",recent:"2026-10-12",end:"2026-11-10"});
-  assert.equal(result.baseline,null);
+  assert.equal(result.baseline,undefined);
   assert.equal(result.recentTotal,1);
-  assert.deepEqual(Array.from(result.deltas,row=>[row.weight,row.gap]),[[100,null],[100,null]]);
+  assert.deepEqual(Array.from(result.deltas,row=>[row.weight,row.total]),[[100,1],[100,1]]);
 });
 
 test("country pages and snapshots partition each review by its own storefront evidence", () => {
@@ -320,6 +315,9 @@ test("country pages and snapshots partition each review by its own storefront ev
   const annual = { country:"ES", year:"2026", segment:"DETRACTOR", entity:"BBVA Empresas" };
   const expected = [runtime.getMarketsReviewAnalytics(monthly),runtime.getMarketsReviewAnalytics(annual)];
   runtime.publishMarketsReviewSnapshot_();
+  assert.equal(snapshot.hasMonthlyReviewMix,true);
+  assert.ok(snapshot.values["voice:MIX"].groups.length>0);
+  assert.ok(!Object.keys(snapshot.values).some(key=>/^(nps|ranking):/.test(key)));
   runtime.PropertiesService = {getScriptProperties:()=>({getProperty:()=>null,getProperties:()=>({
     MARKETS_REVIEW_SNAPSHOT_POINTER: JSON.stringify(snapshot)
   })})};
@@ -354,10 +352,10 @@ test("country pages and snapshots partition each review by its own storefront ev
   assert.equal(runtime.getMarketsReviewPage(strict).total,1);
   assert.equal(runtime.getMarketsReviewPage({...strict,country:"TR"}).total,1);
   assert.deepEqual(runtime.getMarketsReviewExport(extended).rows.map(row=>row.key),scopedPage.rows.map(row=>row.key));
-  const npsScope = {...extended,analysisMonth:"2026-11"};
-  assert.equal(runtime.getMarketsReviewAnalytics(npsScope).nps.current,-100);
-  assert.equal(runtime.getMarketsReviewAnalytics({...npsScope,audience:"BEI_ONLY"}).nps.current,-100);
-  assert.equal(runtime.getMarketsReviewAnalytics({...npsScope,audience:"ALL"}).total,2);
+  const monthlyScope = {...extended,analysisMonth:"2026-11"};
+  assert.equal(runtime.getMarketsReviewAnalytics(monthlyScope).recentTotal,1);
+  assert.equal(runtime.getMarketsReviewAnalytics({...monthlyScope,audience:"BEI_ONLY"}).recentTotal,1);
+  assert.equal(runtime.getMarketsReviewAnalytics({...monthlyScope,audience:"ALL"}).total,2);
   assert.throws(()=>runtime.getMarketsReviewPage({...extended,audience:"UNKNOWN"}),/Audiencia/);
   const many = Array.from({length:100}, (_, index) => {
     const row = review("page-" + String(index).padStart(3,"0"), tr, "TR");
@@ -562,7 +560,7 @@ test("calendar analytics reads a closed year and its predecessor independently o
   assert.equal(result.entities[0].total,1);
 });
 
-test("monthly sentiment filters gaps and examples while balance and baseline keep all stars for the selected app", () => {
+test("monthly sentiment filters block counts and examples for the selected app", () => {
   const review = (key, date, rating, entity = "BBVA Empresas") => ({
     key, date, rating, entities:[entity], blocks:["01"], title:key, original:key
   });
@@ -574,10 +572,11 @@ test("monthly sentiment filters gaps and examples while balance and baseline kee
   const window = { start:"2026-10-01", recent:"2026-11-01", end:"2026-11-11" };
   for (const [segment,key,balance] of [["DETRACTOR","recent detractor",-100],["PROMOTER","recent promoter",100],["NEUTRAL","recent neutral",0]]) {
     const result = api.summarizeMarketsReviewAnalytics_(rows, {"01":"Pagos"}, {analysisMonth:"2026-11",segment,entity:"BBVA Empresas"}, window);
-    assert.deepEqual(Array.from(result.monthlyEntityOptions),["BBVA Empresas"]);
-    assert.equal(result.monthly.find(point=>point.month==="2026-11").total,3);
-    assert.equal(result.baseline.total,2);
-    assert.equal(result.deltas[0].gap,balance);
+    assert.equal(result.recentTotal,1);
+    assert.equal(result.deltas[0].total,1);
+    assert.equal(result.deltas[0].promoters,Number(balance===100));
+    assert.equal(result.deltas[0].detractors,Number(balance===-100));
+    assert.equal(result.deltas[0].neutral,Number(balance===0));
     assert.deepEqual(Array.from(result.examples, item=>item.review.key),[key]);
   }
 });
@@ -711,23 +710,6 @@ test("ambiguous functional alias does not assign multiple unrelated blocks", () 
   const rules = api.compileReviewRules_([["03.01","Pagos","Dashboard de pagos"], ["06.01","Servicios","Pago de servicios"]]);
   assert.deepEqual(Array.from(api.classifyReviewEvidence_("aggregate payments",rules)), []);
   assert.deepEqual(Array.from(api.classifyReviewEvidence_("dashboard de pagos",rules)), ["03.01"]);
-});
-
-test("monthly review NPS compares calendar months across years, cuts today and returns null without a denominator", () => {
-  const row = (date, rating) => ({date,rating,entities:["BBVA Empresas"],blocks:[],original:date});
-  const filters = {analysisMonth:"2026-01",segment:"DETRACTOR"};
-  const window = api.marketsReviewAnalyticsWindow_(filters,"2026-01-13");
-  const result = api.summarizeMarketsReviewAnalytics_([
-    row("2025-11-30",5),row("2025-12-01",1),row("2025-12-31",4),
-    row("2026-01-01",5),row("2026-01-13",4),row("2026-01-14",1)
-  ],{general:"Generalista"},filters,window);
-  assert.deepEqual({...result.nps}, {start:"2026-01-01",end:"2026-01-13",current:50,
-    previousStart:"2025-12-01",previousEnd:"2025-12-31",previous:-50,delta:100});
-  const historical = {analysisMonth:"2024-03"};
-  const march = api.marketsReviewAnalyticsWindow_(historical,"2026-01-13");
-  const empty = api.summarizeMarketsReviewAnalytics_([],{},historical,march);
-  assert.deepEqual({...empty.nps},{start:"2024-03-01",end:"2024-03-31",current:null,
-    previousStart:"2024-02-01",previousEnd:"2024-02-29",previous:null,delta:null});
 });
 
 test("catalogue TF-IDF assigns rare descriptive evidence, abstains on ties and respects exclusions", () => {
@@ -1266,30 +1248,6 @@ test("monthly snapshot scope includes exact closing dates and excludes alternate
   assert.equal(api.marketsReviewSnapshotScope_("analytics", { ...allStars, inferGeography: "NO" }, window), scope + ":all-stars:NO");
 });
 
-test("monthly pulse and annual NPS use every valid rating independently of heatmap sentiment", () => {
-  const rows = [
-    { key: "one", date: "2026-10-01", countries: ["ES"], entities: ["BBVA Empresas", "Otra"], rating: 5, blocks: [] },
-    { key: "two", date: "2026-10-03", countries: ["ES"], entities: ["BBVA Empresas"], rating: 4, blocks: [] },
-    { key: "three", date: "2026-10-06", countries: ["CO"], entities: ["BBVA Empresas"], rating: 2, blocks: [] },
-    { key: "four", date: "2026-11-01", countries: ["ES"], entities: ["BBVA Empresas"], rating: 1, blocks: [] },
-    { key: "five", date: "2026-11-02", countries: ["ES"], entities: ["Otra"], rating: 5, blocks: [] }
-  ];
-  const compact = api.compactMarketsReviewAnalyticsRows_(rows, "2026-11-16");
-  const window = { start: "2026-01-01", recent: "2026-11-01", end: "2026-11-16" };
-  const topics = { general: "General" };
-  const monthly = api.summarizeMarketsReviewAnalytics_(compact, topics,
-    { analysisMonth: "2026-11", entity: "BBVA Empresas", segment: "DETRACTOR" }, window);
-  const pulse = new Map(Array.from(monthly.monthlyByGeography, item => [item.country + "|" + item.month, item]));
-  assert.equal(pulse.get("ES|2026-10").balance, 50);
-  assert.equal(pulse.get("CO|2026-10").balance, -100);
-  assert.equal(pulse.get("ES|2026-11").balance, -100);
-  const annual = segment => api.summarizeMarketsReviewAnalytics_(compact, topics,
-    { year: "2026", entity: "ALL", segment }, window).monthly;
-  assert.deepEqual(annual("DETRACTOR"), annual("PROMOTER"));
-  assert.equal(annual("DETRACTOR").find(point => point.entity === "BBVA Empresas" && point.month === "2026-10").total, 3);
-  assert.equal(annual("DETRACTOR").find(point => point.entity === "Otra" && point.month === "2026-10").total, 1);
-});
-
 test("Spanish market evidence and manual confirmations have distinct validation", () => {
   const local = vm.createContext({});
   for (const file of ["54_Reviews", "52_ReviewInsights", "55_ReviewIndex"]) {
@@ -1319,54 +1277,6 @@ test("Spanish market evidence and manual confirmations have distinct validation"
   assert.equal(local.marketsAndroidGeographyApprovalEvidence_([], ["CO","PE"], approval), null);
 });
 
-test("annual NPS materialization reuses valid counts after a translation and rejects stale geography or year", () => {
-  const local = vm.createContext({
-    safeJsonParse_: value => JSON.parse(value || "null"),
-    MARKETS_CONFIG: { timeZone: "Europe/Madrid" },
-    Utilities: { formatDate: () => "2026-11-16" },
-    readAppCatalog_: () => [],
-    readMarketsWebCache_: (_key, builder) => builder()
-  });
-  vm.runInContext(fs.readFileSync(new URL("../src/54_Reviews.gs", import.meta.url), "utf8"), local);
-  vm.runInContext(reviewInsightsSource, local);
-  local.marketsReviewDigest_ = JSON.stringify;
-  const props = { MARKETS_REVIEW_SOURCE_GENERATION: "a", MARKETS_REVIEW_GEOGRAPHY_REVISION: "b", MARKETS_REVIEWS_GENERATION: "translated" };
-  const version = local.marketsReviewCatalogVersion_([]);
-  props.MARKETS_REVIEW_SNAPSHOT_POINTER = JSON.stringify({
-    schema: 15, end: "2026-11-16", hasNpsAttribution: true, hasAnnualNps: true, audienceVersion: 2, versions: ["prior"], npsVersions: ["a", "b", version]
-  });
-  local.PropertiesService = { getScriptProperties: () => ({ getProperties: () => props }) };
-  local.readMarketsReviewSnapshotShard_ = () => ({
-    "nps:ES": { start: "2025-01-01", end: "2026-11-16", monthly: [
-      { month: "2025-06", balance: 0 }, { month: "2026-01", balance: -100 }
-    ] },
-    "nps:ES:NO": { start: "2025-01-01", end: "2026-11-16", monthly: [
-      { month: "2026-01", balance: 100, assignedGeography: 0 }
-    ] }
-  });
-  const query = (year, inferGeography) => local.readMarketsReviewCache_({ getId: () => "ss", getSheetByName: () => null }, "nps",
-    { country: "ES", year, platform: "ALL", inferGeography }, local.marketsReviewAnalyticsWindow_({ year }, "2026-11-16"), () => null);
-  assert.equal(query("2025").monthly[0].balance, 0);
-  assert.equal(query("2026").monthly.length, 1);
-  assert.equal(query("2026", "NO").monthly[0].balance, 100);
-  assert.equal(query("2024"), null);
-  props.MARKETS_REVIEW_GEOGRAPHY_REVISION = "changed";
-  assert.equal(query("2025"), null);
-});
-
-test("annual NPS summary preserves neutral denominators and does not invent missing months", () => {
-  const rows = [
-    { date: "2026-01-02", rating: 5, entities: ["BBVA Empresas", "Otra"] },
-    { date: "2026-01-27", rating: 4, entities: ["BBVA Empresas"] },
-    { date: "2026-03-01", rating: 2, entities: ["BBVA Empresas"] }
-  ];
-  const summary = api.summarizeMarketsReviewNps_(rows);
-  assert.equal(summary.find(row => row.entity === "BBVA Empresas" && row.month === "2026-01").balance, 50);
-  assert.equal(summary.find(row => row.entity === "Otra").balance, 100);
-  assert.equal(summary.find(row => row.month === "2026-03").balance, -100);
-  assert.equal(summary.some(row => row.month === "2026-02"), false);
-});
-
 test("review prefetch never rebuilds a stale snapshot or caches its absence", () => {
   const props = { MARKETS_REVIEW_SOURCE_GENERATION: "present", MARKETS_REVIEW_GEOGRAPHY_REVISION: "ready" };
   const cache = new Map();
@@ -1387,7 +1297,7 @@ test("review prefetch never rebuilds a stale snapshot or caches its absence", ()
   const window = { start: "2026-01-01", end: "2026-11-16" };
   let reads = 0;
   const rebuild = () => { reads++; return { monthly: [] }; };
-  const lookup = snapshotOnly => local.readMarketsReviewCache_(db, "nps", filters, window, rebuild, {}, snapshotOnly);
+  const lookup = snapshotOnly => local.readMarketsReviewCache_(db, "analytics", filters, window, rebuild, {}, snapshotOnly);
   assert.equal(lookup(true), null);
   assert.equal(cache.size, 0);
   assert.equal(reads, 0);
@@ -1397,7 +1307,7 @@ test("review prefetch never rebuilds a stale snapshot or caches its absence", ()
   assert.equal(reads, 1);
 });
 
-test("monthly gap counts include the selected inferred and validated reviews and keep the prior-month baseline", () => {
+test("monthly block counts include the selected inferred and validated reviews", () => {
   const row = (key, date, rating, attributionMethod) => ({
     key, date, rating, attributionMethod, storefronts: ["ES","PE"], countries: ["ES"], entities: ["BBVA Empresas"],
     blocks: ["01"], title: key, original: key
@@ -1416,20 +1326,8 @@ test("monthly gap counts include the selected inferred and validated reviews and
   const build = input => api.buildMarketsReviewAnalytics_(input, { "01": "Pagos" }, filters, dates);
   const yes = build(rows);
   assert.deepEqual([yes.deltas[0].total, yes.deltas[0].assignedGeography, yes.deltas[0].detractors], [3,2,0]);
-  assert.equal(yes.baseline.total, 2);
-  assert.equal(yes.baseline.balance, 0);
-  assert.equal(yes.nps.current, 50);
-  const annualPoint = api.summarizeMarketsReviewNps_(rows).find(point => point.month === "2026-11");
-  const monthlyPoint = yes.monthly.find(point => point.month === "2026-11");
-  assert.deepEqual([annualPoint.balance, annualPoint.total, annualPoint.assignedGeography], [50,4,3]);
-  assert.deepEqual(JSON.parse(JSON.stringify(monthlyPoint)), JSON.parse(JSON.stringify(annualPoint)));
-
   const no = build(direct.filter(item => item.countries[0] === "ES"));
   assert.deepEqual([no.deltas[0].total, no.deltas[0].assignedGeography], [1,0]);
-  assert.equal(no.baseline.balance, -100);
-  const annualNo = api.summarizeMarketsReviewNps_(direct.filter(item => item.countries[0] === "ES"))
-    .find(point => point.month === "2026-11");
-  assert.deepEqual([annualNo.balance, annualNo.total, annualNo.assignedGeography], [100,1,0]);
   assert.equal(direct.length, rows.length);
   assert.equal(direct[1].countries[0], "UNKNOWN");
   assert.equal(direct[1].attributionMethod, "multi_storefront_ambiguous");
@@ -1452,23 +1350,15 @@ test("November all-stars gaps reconcile the exported Spanish sample and distingu
     { "01": "Pagos", general: "Generalista" }, { ...filters, segment }, dates);
   const all = build(reviews);
   const general = all.deltas.find(point => point.id === "general");
-  assert.deepEqual([all.recentTotal, general.total, general.assignedGeography, general.balance], [6, 5, 3, 60]);
+  assert.deepEqual([all.recentTotal, general.total, general.assignedGeography, general.promoters], [6, 5, 3, 4]);
   const detractors = build(reviews, "DETRACTOR");
   assert.equal(detractors.recentTotal, 2);
   assert.ok(detractors.deltas.every(point => point.assignedGeography === 0));
-  assert.equal(detractors.nps.current, all.nps.current);
   const promoters = build(reviews, "PROMOTER");
   assert.equal(promoters.recentTotal, 4);
   assert.deepEqual([promoters.deltas[0].total, promoters.deltas[0].assignedGeography], [4, 3]);
-  assert.equal(promoters.nps.current, all.nps.current);
-
-  const annual = api.summarizeMarketsReviewNps_(reviews)[0];
-  assert.deepEqual([annual.total, annual.assignedGeography, annual.balance], [6, 3, 100 / 3]);
-  assert.equal(all.nps.current, annual.balance);
-  assert.equal(all.monthlyByGeography[0].balance, annual.balance);
-  assert.equal(all.monthlyByGeography[0].assignedGeography, annual.assignedGeography);
 
   const territorial = reviews.map(api.marketsReviewWithoutAssignedGeography_).filter(row => row.countries[0] === "ES");
-  assert.equal(build(territorial).nps.current, -100 / 3);
-  assert.equal(api.summarizeMarketsReviewNps_(territorial)[0].balance, -100 / 3);
+  assert.equal(build(territorial).recentTotal,3);
+  assert.equal(build(territorial).deltas.reduce((sum,row)=>sum+row.detractors,0),2);
 });
