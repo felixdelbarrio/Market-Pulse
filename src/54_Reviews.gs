@@ -692,6 +692,15 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
   const segment = MARKETS_DEFAULT_REVIEW_SEGMENTS.find(group => group.id === filters.segment);
   if (filters.segment && !segment) throw new Error('Segmento de comentarios desconocido.');
   const catalog = new Map(apps.map(app => [app.appKey, app]));
+  // Private projection for the compact monthly review distribution. Keep every
+  // listing of the selected store identity: filtering the listings themselves
+  // would change the attribution of shared Android/iOS reviews.
+  const voiceEntity = filters.voiceMixOnly ? filters.voiceEntity : '';
+  const voiceStores = voiceEntity ? new Set(apps.filter(app =>
+    (app.isBbva ? 'BBVA Empresas' : app.appName) === voiceEntity).map(app =>
+    JSON.stringify([app.platform, String(app.platform === 'Android' ? app.packageName : app.appId)]))) : null;
+  const voiceStoreMatches = row => !voiceStores || String(row[4]) === voiceEntity ||
+    voiceStores.has(JSON.stringify([row[3], String(row[4])]));
   const sheet = ss.getSheetByName('MARKET_REVIEWS');
   const lastRow = sheet?.getLastRow() || 0;
   if (lastRow < 2) return paging ? paginateMarketsReviews_([], paging, window) : [];
@@ -719,7 +728,9 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
   };
   budget();
   const width = marketsReviewWidth_(sheet);
-  const rangeOptions = filters.deadline ? { maxRanges: 12, beforeRead: budget, timing: filters.timing } : undefined;
+  const voiceCellBudget = filters.voiceMixOnly ? 4000000 : undefined;
+  const rangeOptions = filters.deadline ? { maxRanges: 12, beforeRead: budget, timing: filters.timing,
+    ...(voiceCellBudget ? { maxCells: voiceCellBudget } : {}) } : undefined;
   const indexOnly = !filters.fullRead && !paging?.fullRead;
   const search = normalizeReviewEvidence_(String(filters.search || "").slice(0, 200));
   const approvedGeo = filters.inferGeography !== 'NO' && typeof readMarketsAndroidGeography_ === 'function'
@@ -729,6 +740,9 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
   // Sólo las candidatas de una consulta territorial necesitan título y texto.
   const scopedEvidence = indexOnly && filterText && filters.country !== 'ALL';
   const indexWidth = MARKETS_REVIEW_HEADERS.indexOf(filterText && !scopedEvidence ? 'original' : 'rating') + 1;
+  const indexCells = (lastRow - 1) * (indexOnly ? indexWidth : width);
+  if (voiceCellBudget && indexCells > voiceCellBudget) throw Object.assign(
+    new Error('La distribución requiere una vista publicada.'), { code: 'REVIEW_READ_BUDGET' });
   const stored = sheet.getRange(2, 1, lastRow - 1, indexOnly ? indexWidth : width).getValues();
   if (filters.timing) { filters.timing.readCells = (lastRow - 1) * (indexOnly ? indexWidth : width); filters.timing.rangeReads = 1; }
   if (indexOnly && filters.sort === 'HELPFUL' && width > 15) {
@@ -752,6 +766,10 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
   const identities = new Map();
   for (const [offset, row] of stored.entries()) {
     if (!row[0]) continue;
+    if (filters.voiceMixOnly && offset % 512 === 0) budget();
+    // Every duplicate with a store/review identity has the same store. Do not
+    // prune rows without that identity before the ordinary key deduplication.
+    if (row[4] && row[5] && !voiceStoreMatches(row)) continue;
     const identity = row[4] && row[5] ? JSON.stringify([row[3], row[4], row[5]]) : String(row[0]);
     const previous = identities.get(identity);
     if (!previous) {
@@ -775,6 +793,7 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
   const eligibleIdentities = [...identities.values()].filter(({ row, matches }, i) => {
     if (i % 512 === 0) budget();
     if (filters.reviewKey && !matches) return false;
+    if (!voiceStoreMatches(row)) return false;
     if (filters.platform !== 'ALL' && row[3] !== filters.platform) return false;
     if (!Number.isInteger(row[7]) || row[7] < 1 || row[7] > 5) return false;
     const date = dateOf(row);
@@ -823,6 +842,7 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
         }
       }
       if (filters.country !== 'ALL' && filters.country !== country) return [];
+      if (voiceEntity && country === 'UNKNOWN') return [];
       const sharedListing = android && storefronts.length > 1;
       const direct = catalog.get(row[1]);
       const candidates = storefronts.map(code => (android ? androidListings : iosListings).get(row[4] + '|' + code)).filter(Boolean);
@@ -833,6 +853,7 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
       }
       const apps = candidates.filter(app => !filters.app || (app.isBbva ? 'BBVA Empresas' : app.appName) === filters.app);
       if (!apps.length && (filters.app || candidates.length || !['Android', 'iOS'].includes(row[3]) || !row[4])) return [];
+      if (voiceEntity && !marketsReviewEntities_(apps, row[4]).includes(voiceEntity)) return [];
       return [{ row, rowNumber, key, date, countries: [country], android, storefronts, attributionMethod, sharedListing, apps,
         ...(filters.sort === 'HELPFUL' ? { helpful: marketsReviewMetadata_(row).helpful } : {}) }];
     });
@@ -850,7 +871,7 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
     throw new Error('La selección de reseñas requiere una vista publicada. Reintenta cuando termine la actualización.');
   }
   if (indexOnly && candidates.length && ((!paging) || scopedEvidence)) {
-    const evidenceWidth = paging || filters.blockSummaryOnly ? Math.min(width, 11) : width;
+    const evidenceWidth = paging || filters.blockSummaryOnly || filters.voiceMixOnly ? Math.min(width, 11) : width;
     const groups = filters.indicatorStart ? [
       [candidates.filter(candidate => candidate.date >= filters.indicatorStart), width],
       [filters.audience ? candidates.filter(candidate => candidate.date < filters.indicatorStart) : [], Math.min(width, 11)]
@@ -979,6 +1000,9 @@ function queryMarketsReviews_(ss, filters, window, includeTranslations = false, 
       if (!filterText) matchingEvidence(candidate);
       const { row, key, date, countries, android, storefronts, attributionMethod, sharedListing, apps, ids } = candidate;
       const [country] = countries;
+      if (filters.voiceMixOnly) return { key, date, rating: row[7], platform: row[3], countries, attributionMethod,
+        entities: marketsReviewEntities_(apps, row[4]), relevance: candidate.relevance,
+        listings: apps.map(app => ({ country: app.countryCode, entity: app.isBbva ? 'BBVA Empresas' : app.appName })) };
       if (filters.blockSummaryOnly) return { key, date, rating: row[7], entities: marketsReviewEntities_(apps, row[4]),
         blocks: marketsReviewBlocks_(ids, knownBlocks), countries, platform: row[3], attributionMethod };
       const url = android ? 'https://play.google.com/store/apps/details?id=' + encodeURIComponent(row[4]) +
@@ -1037,6 +1061,8 @@ function readMarketsReviewRanges_(sheet, width, rows, visit, options = {}) {
     const startRow = ordered[first].rowNumber;
     options.beforeRead?.();
     const count = ordered[end - 1].rowNumber - startRow + 1;
+    if (options.maxCells && (options.timing?.readCells || 0) + count * width > options.maxCells) throw Object.assign(
+      new Error('La distribución requiere una vista publicada.'), { code: 'REVIEW_READ_BUDGET' });
     const values = sheet.getRange(startRow, 1, count, width).getValues();
     if (options.timing) { options.timing.readCells = (options.timing.readCells || 0) + count * width; options.timing.rangeReads = (options.timing.rangeReads || 0) + 1; }
     for (const candidate of ordered.slice(first, end)) {

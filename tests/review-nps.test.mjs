@@ -136,14 +136,14 @@ test('voice panel reads only the immutable mix before any functional analytics, 
   properties.set('MARKETS_REVIEWS_GENERATION','g1');properties.set('MARKETS_FUNCTIONAL_REVISION','f1');
   Object.assign(api,{currentMarketsUserEmail_:()=> 'reader@example.test',openMarketsSpreadsheet_:()=>ss,
     readAppCatalog_:()=>[],marketsReviewCatalogVersion_:()=> 'catalog',marketsAudienceCatalog_:()=>({revision:''}),
-    marketsReviewWindow_:()=>({end}),queryMarketsReviews_:()=>assert.fail('live corpus scan'),
+    marketsReviewWindow_:()=>({end}),queryMarketsReviews_:()=>{throw Object.assign(new Error('Unavailable live source in fixture'),{code:'REVIEW_READ_BUDGET'})},
     readMarketsReviewCache_:()=>assert.fail('functional aggregation must not block voice')});
   const manifest={schema:15,end,publishedAt:new Date().toISOString(),versions,
     audienceVersion:vm.runInContext('MARKETS_REVIEW_AUDIENCE_VERSION',api),hasMonthlyReviewMix:true,files:{MIX:'mix-1'}};
   const pointer='MARKETS_REVIEW_SNAPSHOT_POINTER', mix=api.buildMarketsMonthlyReviewMix_(rows,'2026-05-01',end),cache=new Map();
   let reads=0,contended=false;
   api.readMarketsReviewSnapshotShard_=(_m,country)=>{assert.equal(country,'MIX');reads++;return {'voice:MIX':mix};};
-  api.readMarketsWebCache_=(key,builder,_max,timing,coordinate)=>{assert.equal(coordinate,true);if(cache.has(key))return cache.get(key);if(contended){timing.sharedBuildPending=true;return undefined}const value=builder();if(value!==undefined)cache.set(key,value);return value;};
+  api.readMarketsWebCache_=(key,builder,_max,timing,coordinate)=>{assert.equal(coordinate,!key.startsWith('market-review-mix-direct-v2:')||coordinate===true);if(cache.has(key))return cache.get(key);if(contended&&coordinate){timing.sharedBuildPending=true;return undefined}const value=builder();if(value!==undefined)cache.set(key,value);return value;};
   const get=(extra={},prefetch=false)=>api.getMarketsReviewAnalytics({...scope,panel:'voice',...extra},prefetch);
   assert.equal(get({},true),null);assert.equal(reads,0);assert.equal(properties.has('MARKETS_REVIEW_MANUAL:publish'),false);
   properties.set(pointer,JSON.stringify(manifest));
@@ -166,4 +166,192 @@ test('functional monthly response is independent of the mix, including the pendi
   assert.equal(api.getMarketsReviewAnalytics({...scope,panel:'monthly'}).reviewPending,true);
   response={window,topics:{},deltas:[],recentTotal:0,examples:[],annual:null};
   const ready=api.getMarketsReviewAnalytics({...scope,panel:'monthly'});assert.equal(ready.recentTotal,0);assert.equal(ready.reviewMix,undefined);
+});
+
+// A production deployment may have a verified analytical source but no newly
+// introduced MIX shard yet. Model the exact calendar rollover (Dec 1) without
+// changing the publisher or relying on a Sheet scan.
+function rolloverVoiceFixture(end='2026-11-30') {
+  const {api,properties}=runtime();
+  const ss={getId:()=> 'ss'}, versions=['g1','f1','catalog'], cache=new Map(), files=new Map(), reads=[];
+  const sourcePointer='MARKETS_REVIEW_ANALYTICS_SOURCE_POINTER';
+  const today='2026-12-01';
+  properties.set('MARKETS_REVIEWS_GENERATION','g1');properties.set('MARKETS_FUNCTIONAL_REVISION','f1');
+  Object.assign(api,{currentMarketsUserEmail_:()=> 'reader@example.test',openMarketsSpreadsheet_:()=>ss,
+    readAppCatalog_:()=>[],marketsReviewCatalogVersion_:()=> 'catalog',marketsAudienceCatalog_:()=>({revision:''}),
+    marketsReviewWindow_:()=>({end:today}),queryMarketsReviews_:()=>{throw Object.assign(new Error('Unavailable live source in fixture'),{code:'REVIEW_READ_BUDGET'})},
+    readMarketsReviewCache_:()=>assert.fail('functional aggregation must not block voice')});
+  const item=(key,day,rating,extra={})=>mk(key,rating,{date:day,listings:[{country:'ES',entity:'BBVA Empresas'}],...extra});
+  const es=[item('july','2026-07-07',5,{platform:'iOS'}),item('aug','2026-08-03',4),item('sep','2026-09-10',1),
+    item('oct','2026-10-19',5),item('nov-p','2026-11-01',5),item('nov-n','2026-11-09',4,{relevance:'NONE'}),
+    item('nov-d','2026-11-20',1),item('nov-i','2026-11-20',5,{attributionMethod:'review_evidence_inferred'}),
+    item('nov-v','2026-11-25',2,{attributionMethod:'review_evidence_validated'}),
+    item('outside','2026-06-30',1),item('rival','2026-11-22',4,{entities:['Banco Rival'],listings:[{country:'ES',entity:'Banco Rival'}]})];
+  const mx=[item('mx','2026-09-07',3,{countries:['MX'],listings:[{country:'MX',entity:'BBVA Empresas'}]})];
+  const audienceVersion=vm.runInContext('MARKETS_REVIEW_AUDIENCE_VERSION',api);
+  const manifest={schema:15,end,publishedAt:new Date().toISOString(),versions,audienceVersion,hasGeographyAttribution:true,files:{},
+    analyticsSources:{schema:1,start:'2025-01-01',end,countries:['ES','MX','TR','UNKNOWN'],partitions:{},topics:{general:'Generalista'},complete:false}};
+  function partition(country,year,records,target=manifest) {
+    const key='source-'+country+'-'+year+'-0',id=key+'-'+target.publishedAt;
+    if(!records.length){target.analyticsSources.partitions[country+':'+year]=[];return;}
+    target.files[key]=id;files.set(id,records);
+    const dates=records.map(row=>row.date).sort();
+    target.analyticsSources.partitions[country+':'+year]=[[dates[0],dates.at(-1),JSON.stringify(records).length,records.length]];
+  }
+  partition('ES',2026,es);partition('MX',2026,mx);
+  const publish=()=>properties.set(sourcePointer,JSON.stringify(manifest));publish();
+  api.readMarketsReviewSnapshotShard_=(m,key)=>{reads.push(key);return files.get(m.files[key])??null;};
+  api.readMarketsWebCache_=(key,builder)=>{if(!cache.has(key)){const value=builder();if(value!==undefined)cache.set(key,value);}return cache.get(key);};
+  const get=(extra={},prefetch=false)=>api.getMarketsReviewAnalytics({...scope,analysisMonth:'2026-12',panel:'voice',...extra},prefetch);
+  return {api,properties,ss,manifest,sourcePointer,es,mx,cache,files,reads,partition,publish,get};
+}
+
+test('December with no MIX and no December reviews recovers July–November from the compatible November source; toggling filters reuses one compact cache',()=>{
+  const f=rolloverVoiceFixture();
+  assert.equal(f.get({},true),null);assert.equal(f.reads.length,0);assert.equal(f.properties.has('MARKETS_REVIEW_MANUAL:publish'),false);
+  const first=f.get();assert.ok(first.reviewMix);assert.equal(first.reviewMix.asOf,'2026-11-30');assert.equal(first.reviewMix.freshness,'stale');assert.equal(first.reviewMix.partial,false);
+  assert.equal(first.timing.cacheSource,'analytic-source');assert.deepEqual(f.reads,['source-ES-2026-0']);
+  assert.deepEqual([...new Set(first.reviewMix.points.map(p=>p.month))].sort(),['2026-07','2026-08','2026-09','2026-10','2026-11']);
+  const expected=f.api.selectMarketsMonthlyReviewMix_(f.api.buildMarketsMonthlyReviewMix_(f.es,'2026-07-01','2026-11-30'),scope,{start:'2026-07-01'});
+  assert.deepEqual(plain(first.reviewMix.points),plain(expected));
+  assert.deepEqual(values(november(first.reviewMix.points)),[2,1,2,5,40,20,40]);
+  const direct=f.get({inferGeography:'NO'});assert.deepEqual(values(november(direct.reviewMix.points)),[1,1,1,3,33,33,33]);
+  const bei=f.get({audience:'BEI',inferGeography:'NO'});assert.deepEqual(values(november(bei.reviewMix.points)),[1,0,1,2,50,0,50]);
+  assert.deepEqual(values(november(f.get({audience:'BEI'}).reviewMix.points)),[2,0,2,4,50,0,50]);
+  assert.equal(f.reads.length,1);assert.equal(bei.timing.cacheSource,'L1');assert.equal(f.get({},true).timing.cacheSource,'L1');
+  assert.ok(f.properties.has('MARKETS_REVIEW_MANUAL:publish'));
+  for(const payload of f.cache.values()){assert.doesNotMatch(JSON.stringify(payload),/Sample |nov-p|original/);}
+});
+
+test('current source with empty current month is valid; missing territorial partitions remain partial, never inferred zeros',()=>{
+  const f=rolloverVoiceFixture('2026-12-01');
+  const full=f.get({strictFreshness:true});assert.equal(full.reviewMix.freshness,'fresh');assert.ok(full.reviewMix.points.every(p=>p.month<'2026-12'));
+  const empty=f.get({platform:'Huawei'});assert.equal(empty.reviewMix.partial,false);assert.deepEqual(plain(empty.reviewMix.points),[]);
+  const missing=f.get({country:'TR'});assert.equal(missing.reviewPending,true);assert.equal(missing.reviewMix,undefined);
+  const global=f.get({country:'ALL'});assert.equal(global.reviewMix.partial,true);assert.equal(global.reviewMix.freshness,'stale');
+  assert.deepEqual([...new Set(global.reviewMix.points.map(p=>p.country))].sort(),['ES','MX']);
+  assert.throws(()=>f.get({country:'ALL',strictFreshness:true}),/se está publicando/);
+  f.partition('TR',2026,[]);f.publish();
+  const completed=f.get({country:'ALL'});assert.equal(completed.reviewMix.partial,false);assert.equal(completed.reviewMix.freshness,'fresh');
+  assert.notEqual(completed.reviewMix.coverageKey,global.reviewMix.coverageKey);assert.equal(f.reads.length,2);
+});
+
+test('missing or incompatible source remains pending; primary MIX takes precedence and no historical partitions are read on its healthy path',()=>{
+  const f=rolloverVoiceFixture('2026-12-01');
+  f.properties.set('MARKETS_FUNCTIONAL_REVISION','f2');assert.equal(f.get().reviewPending,true);assert.equal(f.reads.length,0);
+  f.properties.set('MARKETS_FUNCTIONAL_REVISION','f1');
+  f.manifest.publishedAt=new Date(Date.now()-8*86400000).toISOString();f.manifest.versions[0]='old';f.publish();
+  assert.equal(f.get().reviewPending,true);assert.equal(f.reads.length,0);
+  const compact={schema:15,end:'2026-12-01',publishedAt:new Date().toISOString(),versions:['g1','f1','catalog'],audienceVersion:f.manifest.audienceVersion,hasMonthlyReviewMix:true,files:{MIX:'compact'}};
+  f.properties.set('MARKETS_REVIEW_SNAPSHOT_POINTER',JSON.stringify(compact));
+  f.files.set('compact',{'voice:MIX':f.api.buildMarketsMonthlyReviewMix_(f.es,'2026-07-01',compact.end)});
+  const healthy=f.get({},true);assert.equal(healthy.reviewMix.freshness,'fresh');assert.equal(healthy.timing.cacheSource,'snapshot');assert.deepEqual(f.reads,['MIX']);
+  assert.equal(f.get({inferGeography:'NO'}).timing.cacheSource,'L1');assert.deepEqual(f.reads,['MIX']);
+});
+
+test('cold source recovery is bounded and does not misreport an oversized or damaged partition as empty',()=>{
+  const f=rolloverVoiceFixture();
+  const key='source-ES-2026-0',descriptor=f.manifest.analyticsSources.partitions['ES:2026'][0];
+  f.manifest.analyticsSources.partitions['ES:2026']=[0,1,2].map(i=>{f.manifest.files['source-ES-2026-'+i]='oversized-'+i;return [descriptor[0],descriptor[1],4000000,descriptor[3]];});f.publish();
+  assert.equal(f.get().reviewPending,true);assert.equal(f.reads.length,0);
+  f.manifest.analyticsSources.partitions['ES:2026']=[descriptor];f.manifest.files[key]='damaged';f.publish();
+  assert.equal(f.get().reviewPending,true);assert.deepEqual(f.reads,[key]);assert.equal(f.cache.size,0);
+});
+
+// A production-shaped read of MARKET_REVIEWS, not a stubbed aggregate. The
+// closed-month counts mirror the audited sample, but review IDs/text are synthetic.
+function directVoiceFixture(){
+  const {api,properties}=runtime();
+  const catalog=[{appKey:'ios-es',platform:'iOS',countryCode:'ES',appId:'123',appName:'BBVA',isBbva:true},
+    {appKey:'android-es',platform:'Android',countryCode:'ES',packageName:'shared',appName:'BBVA',isBbva:true},
+    {appKey:'android-mx',platform:'Android',countryCode:'MX',packageName:'shared',appName:'BBVA',isBbva:true},
+    {appKey:'ios-rival',platform:'iOS',countryCode:'ES',appId:'456',appName:'Banco Rival',isBbva:false}];
+  const raw=[];let serial=0;
+  const add=(app,country,date,rating,text='No puedo acceder a mi cuenta de empresa',extra={})=>{
+    const id=String(++serial),key='key-'+id;
+    const row=[key,app.appKey,country,app.platform,app.appId||app.packageName,id,date,rating,'','',text,'','','','',''];
+    Object.entries(extra).forEach(([index,value])=>row[Number(index)]=value);raw.push(row);return row;
+  };
+  const expected=[[0,1,7],[3,0,1],[2,0,1],[1,0,3],[1,0,2]];
+  for(const [index,counts] of expected.entries())for(const [segment,count] of counts.entries())for(let j=0;j<count;j++){
+    add(catalog[0],'ES',`2026-${String(7+index).padStart(2,'0')}-${String(2+j).padStart(2,'0')}`,[5,4,1][segment],j===0&&segment===0?'mi cuenta personal':'No puedo entrar en la cuenta de mi empresa');
+  }
+  // Duplicate same store/review identity, not a second review.
+  raw.push([...raw[0]]);raw.at(-1)[0]='duplicate';
+  add(catalog[0],'ES','2026-06-15',5);
+  add(catalog[0],'ES','2026-05-15',4);
+  add(catalog[0],'ES','2026-04-15',1);
+  add(catalog[1],'ES','2026-11-07',5);
+  const inferred=add(catalog[1],'ES,MX','2026-11-08',1);
+  add(catalog[2],'MX','2026-11-09',4);
+  add(catalog[1],'ES,MX','2026-11-10',5); // no attributable geography
+  add(catalog[3],'ES','2026-11-11',5);
+  add(catalog[0],'ES','2026-12-02',5); // beyond the actual capture date
+  const header=['review_key','app_key','country_code','platform','store_id','review_id','updated_at','rating','version','title','original','es','en','tr','captured_at','store_metadata'];
+  let reads=0,rawScans=0,queries=0,fail=false,mutate=false;
+  const sheet={getLastRow:()=>raw.length+1,getLastColumn:()=>16,getRange:(row,col,height=1,width=1)=>({getValue:()=>header[col-1],getValues:()=>{
+    if(row===1)return [header.slice(col-1,col-1+width)];
+    reads++;if(row===2&&height===raw.length&&width===8){rawScans++;if(fail)throw new Error('test read failure');}
+    return raw.slice(row-2,row-2+height).map(item=>item.slice(col-1,col-1+width));
+  }})};
+  const ss={getId:()=> 'sheet',getSheetByName:n=>n==='MARKET_REVIEWS'?sheet:null};
+  const cache=new Map(), cooldown=new Map();
+  const query=api.queryMarketsReviews_;
+  Object.assign(api,{currentMarketsUserEmail_:()=> 'reader@example.test',openMarketsSpreadsheet_:()=>ss,
+    readAppCatalog_:()=>catalog,assertCurrentSheetContract_:()=>{},marketsReviewWindow_:()=>({end:'2026-12-01'}),
+    readMarketsReviewCache_:()=>assert.fail('functional analytics cannot gate voice'),
+    marketsReviewClassification_:()=>assert.fail('functional classification cannot gate voice'),
+    readMarketsReviewSnapshotShard_:()=>assert.fail('no manifest exists'),
+    readMarketsAndroidGeography_:()=>new Map([[inferred[0],{country:'ES',packageName:'shared',digest:'verified',automatic:true}]]),
+    marketsAndroidGeographyDigest_:()=> 'verified',marketsAndroidGeographyApprovalEvidence_:()=>({status:'VALIDAR',candidate:'ES'}),
+    CacheService:{getScriptCache:()=>({get:k=>cooldown.get(k),put:(k,v)=>cooldown.set(k,v)})},
+    readMarketsWebCache_:(key,builder)=>{if(!cache.has(key)){const value=builder();if(value!==undefined)cache.set(key,value);}return cache.get(key);},
+    queryMarketsReviews_:(...args)=>{queries++;const result=query(...args);if(mutate)properties.set('MARKETS_REVIEW_SOURCE_GENERATION','g2');return result;}
+  });
+  properties.set('MARKETS_REVIEW_SOURCE_GENERATION','g1');properties.set('MARKETS_REVIEWS_GENERATION','g1');
+  const get=(extra={},prefetch=false)=>api.getMarketsReviewAnalytics({...scope,analysisMonth:'2026-12',panel:'voice',...extra},prefetch);
+  return {api,properties,cache,raw,expected,get,stats:()=>({reads,rawScans,queries}),fail:()=>{fail=true;},mutate:()=>{mutate=true;}};
+}
+
+test('cold production-shaped review recovery yields real monthly counts; December absent, independent of functional analytics and shared by filters',()=>{
+  const f=directVoiceFixture();
+  assert.equal(f.get({},true),null);assert.deepEqual(f.stats(),{reads:0,rawScans:0,queries:0});
+  const data=f.get({platform:'iOS'});assert.ok(data.reviewMix,JSON.stringify(data));
+  assert.equal(data.timing.cacheSource,'direct-review');assert.equal(data.timing.source,'sheet');
+  const ios=plain(data.reviewMix.points).sort((a,b)=>a.month.localeCompare(b.month));
+  assert.deepEqual(ios.map(p=>p.month),['2026-07','2026-08','2026-09','2026-10','2026-11']);
+  assert.deepEqual(ios.map(p=>[p.promoters,p.neutral,p.detractors]),f.expected);
+  assert.equal(ios.reduce((sum,p)=>sum+p.total,0),22);
+  const stats=f.stats();assert.equal(stats.rawScans,1);assert.equal(stats.queries,1);
+  assert.ok(f.properties.has('MARKETS_REVIEW_MANUAL:publish'));
+  // Simulate the supervisor consuming the request. Filter changes reuse the
+  // already recovered aggregate without enqueuing further publication jobs.
+  f.properties.delete('MARKETS_REVIEW_MANUAL:publish');
+  const all=f.get();assert.equal(f.properties.has('MARKETS_REVIEW_MANUAL:publish'),false);assert.deepEqual(values(november(all.reviewMix.points)),[1,0,1,2,50,0,50]);
+  assert.deepEqual(values(november(f.get({inferGeography:'NO'}).reviewMix.points)),[1,0,0,1,100,0,0]);
+  const bei=f.get({platform:'iOS',audience:'BEI'});assert.equal(november(bei.reviewMix.points,'iOS').promoters,0);
+  assert.deepEqual(values(f.get({country:'MX'}).reviewMix.points.find(p=>p.platform==='Android')),[0,1,0,1,0,100,0]);
+  const prior=f.get({analysisMonth:'2026-11',platform:'iOS'});assert.equal(prior.reviewMix.asOf,'2026-11-30');
+  assert.ok(prior.reviewMix.points.some(p=>p.month==='2026-06'));
+  assert.ok(f.get({analysisMonth:'2026-10'},true).reviewMix.points.some(p=>p.month==='2026-05'));
+  assert.equal(f.get({entity:'Banco Rival'},true),null);assert.deepEqual(f.stats(),stats);
+  assert.equal(f.get({platform:'Huawei'}).reviewMix.points.length,0);assert.deepEqual(f.stats(),stats);
+  assert.equal(f.get({entity:'Banco Rival'}).reviewMix.points[0].promoters,1);assert.equal(f.stats().rawScans,2);
+  for(const payload of f.cache.values())assert.doesNotMatch(JSON.stringify(payload),/key-|cuenta personal|cuenta de mi empresa/);
+});
+
+test('direct recovery refuses changed generations and failed reads, and throttles repeated cold attempts without warming or caching false zeros',()=>{
+  const changed=directVoiceFixture();changed.mutate();const pending=changed.get();assert.equal(pending.reviewPending,true);assert.equal(pending.timing.mixDirectReason,'REVIEW_SOURCE_CHANGED');assert.equal(changed.cache.size,0);
+  const failed=directVoiceFixture();failed.fail();assert.equal(failed.get().reviewPending,true);const stats=failed.stats();
+  assert.equal(failed.get({inferGeography:'NO'}).reviewPending,true);assert.deepEqual(failed.stats(),stats);assert.equal(failed.get({},true),null);assert.equal(failed.cache.size,0);
+});
+
+test('direct aggregate remains reusable after unrelated functional/translation work, but source or geography changes invalidate it',()=>{
+  const f=directVoiceFixture();assert.ok(f.get().reviewMix);const initial=f.stats();
+  f.properties.set('MARKETS_REVIEWS_GENERATION','translation-only');f.properties.set('MARKETS_FUNCTIONAL_REVISION','unrelated');
+  assert.ok(f.get({audience:'BEI'},true).reviewMix);assert.deepEqual(f.stats(),initial);
+  f.properties.set('MARKETS_REVIEW_GEOGRAPHY_REVISION','geo2');assert.equal(f.get({},true),null);assert.deepEqual(f.stats(),initial);
+  assert.ok(f.get().reviewMix);assert.equal(f.stats().rawScans,2);
+  f.properties.set('MARKETS_REVIEW_SOURCE_GENERATION','g2');assert.equal(f.get({},true),null);
+  assert.ok(f.get().reviewMix);assert.equal(f.stats().rawScans,3);
 });

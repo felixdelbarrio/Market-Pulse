@@ -60,7 +60,7 @@ test("calendar gaps, missing bases, rounded rating, count resets and no growth n
   const html=render(rows,[],scope,"2026-11",h);
   assert.equal((html.match(/<table\b/g)||[]).length,1);
   assert.match(platformSection(html,"Huawei"),/Rating AppGallery/);
-  assert.doesNotMatch(platformSection(html,"Huawei"),/Nota estimada del mes|Valoraciones del mes/);
+  assert.doesNotMatch(platformSection(html,"Huawei"),/Rating medio de las valoraciones del mes|Valoraciones del mes/);
   assert.doesNotMatch(html,/N\/D|>—</);
   assert.match(platformSection(html,"Android"),/El redondeo del rating acumulado impide una estimación fiable/);
   const empty=D.monthlyNewReviewHistory(rows,[],{...scope,country:"TR"},"2026-11");
@@ -86,7 +86,7 @@ test("shared listings are excluded from local and global history and platform to
   assert.deepEqual(plain(local.blocks.map(b=>b.platform)),["iOS"]);
   const localHtml=render(rows,snapshot,{...scope,country:"ES",inferGeography:"NO"},"2026-11",local,options,2);
   assert.match(platformSection(localHtml,"Android"),/Rating Google Play/);
-  assert.doesNotMatch(platformSection(localHtml,"Android"),/Valoraciones acumuladas|Valoraciones del mes|Nota estimada del mes|Efecto vs. rating previo/);
+  assert.doesNotMatch(platformSection(localHtml,"Android"),/Valoraciones acumuladas|Valoraciones del mes|Rating medio de las valoraciones del mes|Brecha vs. rating previo/);
   const tr=D.monthlyNewReviewHistory(rows,snapshot,{...scope,country:"TR"},"2026-11",2);
   assert.equal(tr.blocks[0].rows[0].appKey,"a-tr");
 });
@@ -192,7 +192,7 @@ test("compact matrix labels each indicator once per group, preserves all values 
         assert.doesNotMatch(heading,/<small>|Apple Store|App Store|Google Play|AppGallery/);
         assert.ok(block.includes(store));
       }
-      for(const [key,name] of [["store-rating","Rating Apple Store"],["store-count","Valoraciones acumuladas"],["new-rating","Nota estimada del mes"],["new-count","Valoraciones del mes"],["new-effect","Efecto vs. rating previo"]]){
+      for(const [key,name] of [["store-rating","Rating Apple Store"],["store-count","Valoraciones acumuladas"],["new-rating","Rating medio de las valoraciones del mes"],["new-count","Valoraciones del mes"],["new-effect","Brecha vs. rating previo"]]){
         assert.equal((ios.match(new RegExp(`data-metric="${key}"`,"g"))||[]).length,1);
         assert.equal((ios.match(new RegExp(`class="monthly-voice-label">${name}<`,"g"))||[]).length,1);
       }
@@ -263,7 +263,7 @@ test("monthly help contains the provisional-month note and explains the actual i
   const start=index.indexOf('<details class="monthly-voice-help">'),end=index.indexOf('</details>',start);
   assert.ok(start>=0&&end>start);
   const help=index.slice(start,end);
-  const copies=["Cierre mensual: último dato disponible. El mes en curso es provisional; una celda vacía significa sin dato.", "Rating medio: pesos del catálogo; si no hay, volumen; si tampoco hay volumen, media simple. Chips de rating y nota: cambio vs. mes anterior visible.", "Valoraciones del mes: aumento neto del contador. Nota estimada: rating y volumen de dos cierres consecutivos. Los totales ponderan nota y efecto por el volumen de las fichas independientes calculables.", "Efecto = nota estimada del mes − rating anterior de la misma ficha (4,78 − 4,14 = +0,64). Positivo: las nuevas valoraciones superan la nota previa. No es el cambio del rating acumulado.", "Reseñas: promotores (5 estrellas), neutros (4), detractores (1–3). Los chips son % de reseñas capturadas, no de valoraciones. Se aplican Comentarios e Inferir datos; con No se excluyen las geografías inferidas o validadas."];
+  const copies=["Cierre mensual: último dato disponible. El mes en curso es provisional; una celda vacía significa sin dato.", "Rating medio: pesos del catálogo; si no hay, volumen; si tampoco hay volumen, media simple. Chips de rating y nota: cambio vs. mes anterior visible.", "Valoraciones del mes: aumento neto del contador. Su rating medio se estima con los ratings y volúmenes de dos cierres consecutivos, no solo con las reseñas escritas. Los totales se ponderan por las valoraciones de las fichas calculables.", "Brecha vs. rating previo: Diferencia entre el rating medio estimado de las valoraciones del mes y el rating acumulado del mes anterior de la misma ficha. Ejemplo: 4,78 − 4,14 = +0,64 puntos. Una brecha positiva favorece la mejora del rating acumulado; no es su variación.", "Reseñas: promotores (5 estrellas), neutros (4), detractores (1–3). Los chips son % de reseñas capturadas, no de valoraciones. Se aplican Comentarios e Inferir datos; con No se excluyen las geografías inferidas o validadas."];
   for(const copy of copies){
     assert.ok(help.includes(`<span>${copy}</span>`));
     assert.equal(index.split(copy).length,2,"Help copy occurs exactly once");
@@ -276,6 +276,11 @@ test("monthly help contains the provisional-month note and explains the actual i
     assert.equal(sandbox.copy[copy].length,2);
     assert.ok(sandbox.copy[copy].every(Boolean));
   }
+  const caption='Brecha vs. rating previo';
+  const detail='Diferencia entre el rating medio estimado de las valoraciones del mes y el rating acumulado del mes anterior de la misma ficha. Ejemplo: 4,78 − 4,14 = +0,64 puntos. Una brecha positiva favorece la mejora del rating acumulado; no es su variación.';
+  assert.ok(app.includes(JSON.stringify([caption,detail])),"Excel metadata uses the exact explanation from the help");
+  assert.deepEqual(Array.from(sandbox.copy[caption]),["Gap vs. previous rating","Önceki puana göre fark"]);
+  for(const copy of ['Histórico hasta el mes seleccionado · ratings, valoraciones del mes, brecha vs. rating previo y distribución de reseñas por plataforma','Rating medio estimado de las valoraciones del mes menos rating acumulado del mes anterior de la misma ficha.','Media de las brechas de las fichas calculables, ponderada por sus valoraciones del mes.'])assert.ok(sandbox.copy[copy]?.every(Boolean));
   const selected={...scope,country:"ES"};
   // Use integer counts and full precision for the documented example.
   const rows=[close("ios","iOS","ES","2026-10",4.14,100),
@@ -285,6 +290,13 @@ test("monthly help contains the provisional-month note and explains the actual i
   assert.equal(actual.rating.toFixed(2),"4.78");
   assert.equal(actual.impact.toFixed(2),"0.64");
   assert.notEqual(actual.impact.toFixed(2),(actual.currentRating-actual.previousRating).toFixed(2));
+  const exportRows=[];
+  const html=render(rows,[],selected,"2026-11",D.monthlyNewReviewHistory(rows,[],selected,"2026-11",2),{...options,showScopes:false,exportRows},2);
+  assert.match(html,/data-metric="new-effect"[\s\S]*?Brecha vs\. rating previo[\s\S]*?0\.64/);
+  assert.doesNotMatch(html,/Efecto vs\. rating previo/);
+  const metric=exportRows.find(row=>row[3]===caption&&row[1]==="iOS");
+  assert.equal(metric[4],"Puntos");
+  assert.equal(metric.at(-1),actual.impact);
 });
 
 test('captured review distribution follows effect, keeps zero segments, and exports identical numbers for the same visible months',async()=>{
