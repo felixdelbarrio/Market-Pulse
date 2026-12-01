@@ -94,7 +94,7 @@ test('Publicacion OFF omite scopes NPS y ranking, mantiene pages y featured; ON 
 });
 test('Charts mensual OFF no contiene NPS; grafico de recuentos usa solo promotores y detractores',()=>{
   const ui={esc:value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;'),empty:()=>''};const w={MarketsUI:ui,MarketsDomain:{finite:Number.isFinite,config:{storeLabels:{iOS:"App Store"}}}};const c=vm.createContext({window:w});vm.runInContext(fs.readFileSync(path.join(dir,'Charts.html'),'utf8').replace(/^<script>\s*|\s*<\/script>\s*$/g,''),c);
-  const model={periods:['2026-11'],rows:[{country:'ES',cells:[{rating:4.6,platforms:[{platform:'iOS',value:1}],nps:50}]}]};const opts={format:String,integer:String,compactInteger:String,monthLabel:String,signed:String,npsReady:true};assert.match(w.MarketsCharts.monthlyMatrix(model,opts),/monthly-nps/);assert.doesNotMatch(w.MarketsCharts.monthlyMatrix(model,{...opts,reviewNpsEnabled:false}),/monthly-nps|NPS/);const html=w.MarketsCharts.reviewBlockCounts([{label:'Pagos',promoters:2,detractors:3,neutral:1,total:6}],String,String);assert.match(html,/gap-positive/);assert.match(html,/gap-negative/);assert.doesNotMatch(html,/gap-neutral|count-neutral|Neutros/);assert.match(html,/Promotores: 2/);assert.doesNotMatch(html,/\bNPS\b|\bpp\b/);
+  const model={periods:['2026-11'],rows:[{country:'ES',cells:[{rating:4.6,platforms:[{platform:'iOS',value:1}],nps:50}]}]};const opts={format:String,integer:String,compactInteger:String,monthLabel:String,signed:String,npsReady:true};assert.match(w.MarketsCharts.monthlyVoice(model,{periods:model.periods,blocks:[]},opts),/monthly-nps/);assert.doesNotMatch(w.MarketsCharts.monthlyVoice(model,{periods:model.periods,blocks:[]},{...opts,reviewNpsEnabled:false}),/monthly-nps|NPS/);const html=w.MarketsCharts.reviewBlockCounts([{label:'Pagos',promoters:2,detractors:3,neutral:1,total:6}],String,String);assert.match(html,/gap-positive/);assert.match(html,/gap-negative/);assert.doesNotMatch(html,/gap-neutral|count-neutral|Neutros/);assert.match(html,/Promotores: 2/);assert.doesNotMatch(html,/\bNPS\b|\bpp\b/);
 });
 test('Guardado administrativo migra la fila ausente y respeta compare-and-set',()=>{
   const e=makeContext(), rows=[['ADMIN_EMAILS','admin@example.invalid','']];let lock=0;
@@ -176,7 +176,7 @@ test('El bloque aislado de prefetch comparte una petición, reintenta sólo tras
 test('Tabla, gráfico, ejemplos, detalle y Excel mensuales usan todas las reseñas: 9 columnas ON y 5 OFF',async()=>{
   const app=fs.readFileSync(path.join(dir,'App.html'),'utf8');
   const a=app.indexOf('    function renderMonthlyReviewTitles('),b=app.indexOf('    function renderAnnualReviews',a),c=app.indexOf('    const reviewGapPercent='),d=app.indexOf('    const reviewNpsSample=',c);
-  const e=app.indexOf('    function monthlyReviewScope('),f=app.indexOf('    function renderMonthlyMatrix(',e);
+  const e=app.indexOf('    function monthlyReviewScope('),f=app.indexOf('    let monthlyVoiceCache;',e);
   assert.ok(a>=0&&b>a&&c>=0&&d>c&&e>=0&&f>e);
   const headers=[],notes=[],cohorts=[],requests=[],charts=[];
   const node=()=>({classList:{add(){},remove(){},toggle(){}},setAttribute(){},replaceChildren(){},append(item){if(item.innerHTML?.startsWith('<table'))headers.push(item.innerHTML);if(item.textContent)notes.push(item.textContent)},insertAdjacentHTML(){},querySelectorAll(){return this.innerHTML?.startsWith('<table')?[node()]:[]}});
@@ -224,7 +224,7 @@ test('Prefetch mensual y carga interactiva comparten ámbito sin sentimiento; An
       fetchTrends:()=>Promise.resolve([]),trendRequest:()=>({}),cachedTrendRows:()=>[{}],withPublishedRatings:rows=>rows,D:{trendRows:rows=>rows,periodModel:()=>({period:'2026-11'})},
       reviewDates:()=>({end:'2026-11-25'}),reviewScope:()=>({country:'MX',segment:'PROMOTER'}),reviewPage:0,annualScope:()=>({country:'ES',year:'2026'}),analyticsEntity:'BBVA Empresas',heatmapSegment:'DETRACTOR',annualNpsScope:scope=>scope,
       fetchReviewData:(method,scope,prefetch)=>{calls.push([method,clone(scope),prefetch]);return Promise.resolve(null)}};
-    vm.runInNewContext(section('    function monthlyReviewScope(','    function renderMonthlyMatrix(')+section('    function warmViewsAfterBootstrap(','    function validateReviewDates(')+app.match(/    const annualReviewRequest=.*?;\n/)[0]+app.match(/    const annualIndicatorsRequest=.*?;\n/)[0]+'\nwarmViewsAfterBootstrap();',sandbox);
+    vm.runInNewContext(section('    function monthlyReviewScope(','    let monthlyVoiceCache;')+section('    function warmViewsAfterBootstrap(','    function validateReviewDates(')+app.match(/    const annualReviewRequest=.*?;\n/)[0]+app.match(/    const annualIndicatorsRequest=.*?;\n/)[0]+'\nwarmViewsAfterBootstrap();',sandbox);
     for(let i=0;timers.length&&i<10;i++){timers.shift()();await new Promise(resolve=>setImmediate(resolve));}
     assert.equal(timers.length,0);
     const monthly=calls.find(([method,scope])=>method==='review:analytics'&&scope.analysisMonth);

@@ -84,15 +84,18 @@
       return{period:year&&month?`${year}-${month}`:"",year,month,years,months,periods};
     }
     function weightedMean(rows, valueGetter = r => r.rating, isGlobalScope = false) {
+     return weightedMeanResult(rows,valueGetter,isGlobalScope).value;
+   }
+    function weightedMeanResult(rows,valueGetter,isGlobalScope) {
      const valid = (rows || []).filter(r => finite(valueGetter(r)));
-     if (!valid.length) return null;
+     if (!valid.length) return {value:null,method:null};
 
      // 1. Priorizar pesos explícitos del catálogo si están disponibles
      const weightField = isGlobalScope ? "groupUserWeight" : "countryPlatformWeight";
      const withCatalogWeight = valid.filter(r => finite(r[weightField]) && r[weightField] > 0);
      if (withCatalogWeight.length > 0) {
        const totalW = sum(withCatalogWeight.map(r => r[weightField]));
-       if (totalW > 0) return sum(withCatalogWeight.map(r => valueGetter(r) * r[weightField])) / totalW;
+       if (totalW > 0) return {value:sum(withCatalogWeight.map(r => valueGetter(r) * r[weightField])) / totalW,method:"CATALOG"};
      }
 
      // 2. Fallback: Ponderar por volumen de valoraciones (ratingCount o ratingCountEom)
@@ -101,11 +104,11 @@
      const withVolume = volumeRows.filter(r => finite(countGetter(r)) && countGetter(r) > 0);
      if (withVolume.length > 0) {
        const totalV = sum(withVolume.map(countGetter));
-       if (totalV > 0) return sum(withVolume.map(r => valueGetter(r) * countGetter(r))) / totalV;
+       if (totalV > 0) return {value:sum(withVolume.map(r => valueGetter(r) * countGetter(r))) / totalV,method:"VOLUME"};
      }
 
      // 3. Fallback final: media aritmética simple si no hay pesos ni volumen
-     return mean(valid.map(valueGetter));
+     return {value:mean(valid.map(valueGetter)),method:"SIMPLE"};
    }
 
     function ratingAt(rows,period,isGlobalScope=false){return weightedMean((rows||[]).filter(row=>row.month===period),row=>row.ratingEom,isGlobalScope)}
@@ -176,7 +179,8 @@
             // A shared listing prevents territorial volume attribution, not the storefront rating.
             return{platform,rating:mean(matches.map(row=>row.ratingEom)),value:unavailable?null:sumOrNull(matches.map(row=>row.ratingCountEom)),unavailable};
           });
-          return{month,rating:weightedMean(bucket?.rows||[],row=>row.ratingEom,false),platforms:platformVolumes};
+          const combined=weightedMeanResult(bucket?.rows||[],row=>row.ratingEom,false);
+          return{month,rating:combined.value,ratingMethod:combined.method,platforms:platformVolumes};
         });
         cells.forEach((cell,index)=>{const previous=index?cells[index-1].rating:null;cell.delta=finite(cell.rating)&&finite(previous)?cell.rating-previous:null});
         return{countryCode,country:config.countries[countryCode]||country.country||countryCode,cells};

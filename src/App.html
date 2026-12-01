@@ -8,6 +8,35 @@
     const $=id=>document.getElementById(id);
     const bindOptional=(id,event,handler)=>$(id)?.addEventListener(event,handler);
     const interfaceCopy={
+      "Indicador":["Metric","Gösterge"],
+      "Rating ponderado":["Weighted rating","Ağırlıklı puan"],
+      "Rating medio simple":["Simple average rating","Aritmetik ortalama puan"],
+      "Rating medio":["Average rating","Ortalama puan"],
+      "Ponderado por pesos del catálogo":["Weighted by catalogue weights","Katalog ağırlıklarına göre ağırlıklandırılmış"],
+      "Ponderado por volumen de valoraciones":["Weighted by rating volume","Puanlama sayısına göre ağırlıklandırılmış"],
+      "Media simple":["Simple average","Aritmetik ortalama"],
+      "Rating Apple Store":["Apple Store rating","Apple Store puanı"],
+      "Rating Google Play":["Google Play rating","Google Play puanı"],
+      "Rating AppGallery":["AppGallery rating","AppGallery puanı"],
+      "Valoraciones del mes":["Ratings this month","Aylık puanlama sayısı"],
+      "Los chips comparan cada rating o nota estimada con la misma métrica del mes anterior visible.":["Chips compare each rating or estimated score with the same metric in the previous visible month.","Değişim göstergeleri her puanı veya tahmini puanı önceki görünür ayın aynı göstergesiyle karşılaştırır."],
+      "Efecto vs. rating previo = nota estimada del mes − rating acumulado del mes anterior de la misma ficha. Ejemplo: 4,78 − 4,14 = +0,64 puntos. Un efecto positivo indica que las nuevas valoraciones superan la nota previa; uno negativo, que quedan por debajo. Si es cero, coinciden. No es la variación del rating acumulado.":["Impact vs. previous rating = estimated monthly score − previous month’s cumulative rating for the same listing. Example: 4.78 − 4.14 = +0.64 points. A positive impact means new ratings exceed the previous score; a negative impact means they are below it. Zero means they match. It is not the change in the cumulative rating.","Önceki puana göre etki = tahmini aylık puan − aynı mağaza kaydının önceki ay birikimli puanı. Örnek: 4,78 − 4,14 = +0,64 puan. Pozitif etki, yeni puanlamaların önceki puanın üzerinde; negatif etki ise altında olduğunu gösterir. Sıfır, puanların eşit olduğunu gösterir. Bu, birikimli puandaki değişim değildir."],
+      "Notas sobre 5":["Scores out of 5","5 üzerinden puanlar"],
+      "Voz nueva":["New feedback","Yeni geri bildirim"],
+      "Aún no hay histórico suficiente para esta selección.":["There is not enough history for this selection yet.","Bu seçim için henüz yeterli geçmiş yok."],
+      "Sin cierres mensuales":["No monthly closes","Aylık kapanış yok"],
+      "El volumen de una ficha Android compartida no se atribuye a una geografía; su rating acumulado sí se muestra.":["A shared Android listing count is not attributed to a geography; its cumulative rating is shown.","Ortak Android mağaza kaydının sayısı bir ülkeye atanmaz; birikimli puanı gösterilir."],
+      "Cada mes muestra la última observación disponible; el mes en curso es provisional. Las cifras no disponibles se omiten.":["Each month shows the latest available observation; the current month is provisional. Unavailable figures are omitted.","Her ay mevcut en son gözlemi gösterir; içinde bulunulan ay geçicidir. Mevcut olmayan değerler gösterilmez."],
+      "Fichas independientes":["Independent listings","Bağımsız mağaza kayıtları"],
+      "Nuevas valoraciones":["New ratings","Yeni puanlamalar"],
+      "Valoraciones acumuladas":["Cumulative ratings","Birikimli puanlama sayısı"],
+      "Rating acumulado":["Cumulative rating","Birikimli puan"],
+      "Efecto vs. rating previo":["Impact vs. previous rating","Önceki puana göre etki"],
+      "Nota estimada del mes":["Estimated monthly score","Tahmini aylık puan"],
+      "Variación frente al mes anterior":["Change from previous month","Önceki aya göre değişim"],
+      "Evolución y variación mensual":["Trend and monthly change","Aylık seyir ve değişim"],
+      "Histórico hasta el mes seleccionado · rating medio · rating y valoraciones por market · nota estimada del mes · volumen y efecto por plataforma · NPS de reseñas":["History up to the selected month · average rating · store ratings and counts · estimated monthly score · volume and impact by platform · review NPS","Seçilen aya kadarki geçmiş · ortalama puan · mağaza puanı ve puanlama sayısı · tahmini aylık puan · platforma göre hacim ve etki · yorum NPS'si"],
+      "Histórico hasta el mes seleccionado · rating medio · rating y valoraciones por market · nota estimada del mes · volumen y efecto por plataforma":["History up to the selected month · average rating · store ratings and counts · estimated monthly score · volume and impact by platform","Seçilen aya kadarki geçmiş · ortalama puan · mağaza puanı ve puanlama sayısı · tahmini aylık puan · platforma göre hacim ve etki"],
       "No se pudo guardar la valoración. Inténtalo de nuevo.":["We couldn't save your feedback. Try again.","Değerlendirme kaydedilemedi. Tekrar deneyin."],
       "Variaciones de los bloques funcionales":["Functional block changes","İşlev grubu değişimleri"],
       "Variaciones de los bloques funcionales en el mes en curso":["Functional block changes this month","Bu ayın işlev grubu değişimleri"],
@@ -179,7 +208,7 @@
       "Prueba de comunicaciones":["Test communications","İletişim denemesi"],
       "Pulso de adopción":["Adoption overview","Benimseme özeti"],
       "Qué visitan":["What they visit","Ziyaret ettikleri sayfalar"],
-      "Rating consolidado: media ponderada con los pesos del catálogo o el volumen de valoraciones disponible. Si faltan ambos, se usa la media simple.":["Consolidated rating uses catalogue weights or available rating volumes. It uses a simple average if neither is available.","Konsolide puan, katalog ağırlıklarını veya mevcut puanlama sayısını kullanır. İkisi de yoksa aritmetik ortalamayı kullanır."],
+      "Rating medio: se pondera por los pesos del catálogo o, en su defecto, por el volumen de valoraciones. Si faltan ambos, se usa la media simple.":["The average rating uses catalogue weights or, failing that, available rating volumes. It uses a simple average if neither is available.","Ortalama puan, katalog ağırlıklarını veya bunlar yoksa mevcut puanlama sayısını kullanır. İkisi de yoksa aritmetik ortalamayı kullanır."],
       "Reavisar mientras continúe la caída":["Repeat alerts while the decline continues","Düşüş sürerken uyarıları yinele"],
       "Registro":["Log","Kayıt"],
       "Registro de actividad":["Activity log","Etkinlik kaydı"],
@@ -473,7 +502,9 @@
       "Estimación sensible al redondeo":["Estimate sensitive to rounding","Yuvarlamaya duyarlı tahmin"],
       "Calculando la voz nueva del mes":["Calculating new monthly feedback","Aylık yeni geri bildirimler hesaplanıyor"],
       "No todas las valoraciones incluyen una reseña: una valoración es una puntuación en estrellas; una reseña añade un comentario escrito.":["Not every rating includes a review: a rating is a star score; a review adds a written comment.","Her puanlama yorum içermez: puanlama yıldızla verilen puandır; yorum ise yazılı bir değerlendirme ekler."],
-      "La nota mensual se estima con dos cierres acumulados consecutivos. Efecto: diferencia frente al rating acumulado anterior, no su variación. El volumen es el incremento neto de valoraciones, aunque la nota no sea estimable. Solo se muestran fichas independientes; el total pondera las fichas calculables. El mes en curso es provisional.":["The monthly score is estimated from two consecutive cumulative closes. Impact: difference from the previous cumulative rating, not its change. Volume is the net increase in ratings, even if the score cannot be estimated. Only independent listings are shown; the total weights calculable listings. The current month is provisional.","Aylık puan iki ardışık birikimli kapanıştan tahmin edilir. Etki: önceki birikimli puanla farktır, birikimli puanın değişimi değildir. Puan tahmin edilemese bile hacim net puanlama artışıdır. Yalnızca bağımsız mağaza kayıtları gösterilir; toplam hesaplanabilir kayıtları ağırlıklandırır. İçinde bulunulan ay geçicidir."],
+      "Nota estimada: se obtiene de dos cierres consecutivos de la misma ficha. Valoraciones del mes: incremento neto del contador, aunque la nota no se pueda estimar.":["Estimated score: derived from two consecutive closes of the same listing. Ratings this month: net increase in the count, even if the score cannot be estimated.","Tahmini puan: aynı mağaza kaydının ardışık iki kapanışından elde edilir. Aylık puanlama sayısı: puan tahmin edilemese bile sayaçtaki net artış."],
+      "Efecto: diferencia entre la nota estimada y el rating acumulado anterior; no es la variación del rating acumulado.":["Impact: difference between the estimated score and the previous cumulative rating; it is not the change in the cumulative rating.","Etki: tahmini puan ile önceki birikimli puan arasındaki farktır; birikimli puandaki değişim değildir."],
+      "La voz nueva solo incluye fichas independientes. En el total calculable, la nota estimada y el efecto se ponderan por el número de nuevas valoraciones de cada ficha con estimación válida.":["New feedback includes only independent listings. In the calculable total, the estimated score and impact are weighted by the number of new ratings for each listing with a valid estimate.","Yeni geri bildirim yalnızca bağımsız mağaza kayıtlarını içerir. Hesaplanabilir toplamda tahmini puan ve etki, geçerli tahmini olan her kaydın yeni puanlama sayısına göre ağırlıklandırılır."],
       "Solo se muestran fichas independientes con nota o volumen mensual disponible.":["Only independent listings with a monthly score or volume available are shown.","Yalnızca aylık puanı veya hacmi mevcut olan bağımsız kayıtlar gösterilir."],
       "Precisión insuficiente":["Insufficient precision","Yetersiz hassasiyet"],
       "Contador reducido":["Count decreased","Sayı azaldı"],
@@ -484,6 +515,7 @@
       "Voz nueva del mes":["New feedback this month","Ayın yeni geri bildirimleri"],
       "Qué nota dejan las nuevas valoraciones":["What score do new ratings give?","Yeni puanlamaların puanı nedir?"],
       "Histórico hasta el cierre seleccionado · rating y reseñas por plataforma":["History through the selected close · ratings and reviews by platform","Seçili kapanışa kadar geçmiş · platforma göre puan ve yorumlar"],
+      "Media ponderada del efecto de las fichas calculables.":["Weighted average impact of calculable listings.","Hesaplanabilir mağaza kayıtlarının ağırlıklı ortalama etkisi."],
       "Diferencia entre la nota del mes y el rating previo de la misma ficha.":["Difference between the month's rating and the previous rating for the same listing.","Ayın puanı ile aynı mağaza kaydının önceki puanı arasındaki fark."],
       "Cómo leerlo":["How to read this","Nasıl okunur"],
       "La nota del mes se calcula con dos cierres acumulados consecutivos. En una ficha Android multipaís, la nota y el efecto corresponden a toda la ficha. El volumen local queda en N/D cuando no puede verificarse o estimarse de forma fiable.":["The monthly rating uses two consecutive cumulative closes. For a multi-country Android listing, the rating and effect apply to the entire listing. Local volume is N/A when it cannot be verified or reliably estimated.","Ayın puanı art arda iki birikimli kapanıştan hesaplanır. Çok ülkeli Android kaydında puan ve etki tüm kayıt için geçerlidir. Güvenilir yerel hacim yoksa N/D gösterilir."],
@@ -748,7 +780,7 @@
       radarFilters.benchmark?.render();
       $("review-balance-panel").classList.toggle("hidden",!enabled);
       $("monthly-nps-note").classList.toggle("hidden",!enabled);
-      $("monthly-pulse-description").textContent=translate(enabled?"Histórico hasta el mes seleccionado · rating consolidado · rating y valoraciones por market · NPS de reseñas":"Histórico hasta el mes seleccionado · rating consolidado · rating y valoraciones por market");
+      $("monthly-pulse-description").textContent=translate(enabled?"Histórico hasta el mes seleccionado · rating medio · rating y valoraciones por market · nota estimada del mes · volumen y efecto por plataforma · NPS de reseñas":"Histórico hasta el mes seleccionado · rating medio · rating y valoraciones por market · nota estimada del mes · volumen y efecto por plataforma");
       renderMonthlyReviewTitles(state.periodYear&&state.periodMonth?`${state.periodYear}-${state.periodMonth}`:"");
       if(!changed)return;
       reviewModeEpoch++;
@@ -1000,55 +1032,53 @@
       return {...selection(),analysisMonth,panel:"monthly",audience:monthlyFilters.audience,
         inferGeography:monthlyFilters.inferGeography,entity:state.evolutionApp,language:appLanguage,segment:""};
     }
-    function renderMonthlyMatrix(period,trends){
+    let monthlyVoiceCache;
+    function monthlyVoiceModels(period,trends){
+      const selected={...selection(),app:state.evolutionApp};
+      const key=JSON.stringify([selected,period,mobileViewport.matches,state.meta?.dataDate]);
+      if(monthlyVoiceCache?.key===key&&monthlyVoiceCache.trends===state.trends&&monthlyVoiceCache.snapshot===state.snapshot)return monthlyVoiceCache;
+      const published=trends||withPublishedRatings(state.trends,selection());
+      const limit=mobileViewport.matches?2:6;
+      const matrix=D.monthlyRatingMatrix(published,state.snapshot,selected,period,limit,mobileViewport.matches);
+      const history=D.monthlyNewReviewHistory(published,state.snapshot,selected,period,limit,mobileViewport.matches);
+      return monthlyVoiceCache={key,trends:state.trends,snapshot:state.snapshot,matrix,history};
+    }
+    function renderMonthlyVoice(period,trends){
       if(state.trendsLoading){
         $("monthly-shared-note").classList.add("hidden");
-        $("monthly-matrix-meta").textContent="Actualizando cierres";
-        $("monthly-matrix").innerHTML=U.loading("Preparando el pulso mensual","");
+        $("monthly-matrix-meta").textContent=translate("Actualizando cierres");
+        $("monthly-matrix").innerHTML=U.loading(translate("Cargando datos"),"");
         return;
       }
-      const selected={...selection(),app:state.evolutionApp};
-      const model=D.monthlyRatingMatrix(trends,state.snapshot,selected,period,mobileViewport.matches?2:6,mobileViewport.matches);
+      const {matrix,history}=monthlyVoiceModels(period,trends);
       const npsReady=reviewNpsEnabled&&monthlyPulse?.key===JSON.stringify(monthlyReviewScope(period));
-
       const points=new Map((npsReady?monthlyPulse.points:[]).map(row=>[row.country+"|"+row.month,row]));
-      if(reviewNpsEnabled)for(const row of model.rows)for(const cell of row.cells){
+      if(reviewNpsEnabled)for(const row of matrix.rows)for(const cell of row.cells){
         const point=points.get(row.countryCode+"|"+cell.month);
         cell.nps=point?.balance??null;
-        if(point)cell.npsSample=reviewNpsSample(point);
+        cell.npsSample=point?reviewNpsSample(point):"";
         const previous=points.get(row.countryCode+"|"+D.previousCalendarMonth(cell.month))?.balance;
         cell.npsDelta=D.finite(cell.nps)&&D.finite(previous)?cell.nps-previous:null;
       }
-      $("monthly-shared-note").classList.toggle("hidden",!model.hasSharedAndroid);
-      $("monthly-matrix-meta").textContent=model.periods.length?`${model.periods.length} meses hasta ${monthLabel(model.periods.at(-1))} · ${D.config.platformLabels.ALL}`:"Sin cierres";
-      $("monthly-matrix").innerHTML=C.monthlyMatrix(model,{format:fmt,integer,compactInteger,monthLabel,signed,translate,currentMonth:reviewDates().end.slice(0,7),reviewNpsEnabled,npsReady:npsReady||!state.evolutionApp,
-        showScopes:state.country==="ALL"});
+      $("monthly-shared-note").classList.toggle("hidden",!matrix.hasSharedAndroid);
+      $("monthly-matrix-meta").textContent=matrix.periods.length?`${monthLabel(matrix.periods[0])} → ${monthLabel(matrix.periods.at(-1))} · ${countryLabel(state.country)}${state.evolutionApp?" · "+state.evolutionApp:""}`:translate("Sin cierres");
+      $("monthly-matrix").innerHTML=C.monthlyVoice(matrix,history,{format:fmt,integer,compactInteger,monthLabel,signed,translate,countryLabel,currentMonth:reviewDates().end.slice(0,7),reviewNpsEnabled,npsReady,showScopes:state.country==="ALL"});
       if(npsReady)appendReviewFreshness($("monthly-matrix"),monthlyPulse.timing);
       const columns=["Mes","Rating consolidado","Variación",...(reviewNpsEnabled?["NPS de reseñas (pp)","Variación NPS (pp)"]:[]),
-        ...model.platforms.flatMap(platform=>[`Rating ${platform}`,`Valoraciones ${platform}`])];
+        ...matrix.platforms.flatMap(platform=>[`Rating ${platform}`,`Valoraciones ${platform}`])];
       setExportSheet("evolution","Pulso mensual",state.country,
         [["Mes de cierre",period],["Aplicación",state.evolutionApp],["Comentarios",reviewFilterLabel("audience",monthlyFilters.audience)],
           ["Inferir datos",reviewFilterLabel("inferGeography",monthlyFilters.inferGeography)],
           ...(npsReady&&monthlyPulse.timing?.asOf?[["NPS · Datos hasta",monthlyPulse.timing.asOf]]:[])],
         state.country==="ALL"?["Geografía",...columns]:columns,
-        model.rows.flatMap(row=>row.cells.map(cell=>[...(state.country==="ALL"?[row.country]:[]),cell.month,cell.rating,cell.delta,
+        matrix.rows.flatMap(row=>row.cells.map(cell=>[...(state.country==="ALL"?[row.country]:[]),cell.month,cell.rating,cell.delta,
           ...(reviewNpsEnabled?[cell.nps,cell.npsDelta]:[]),...cell.platforms.flatMap(item=>[item.rating,item.value])])));
-    }
-    function renderNewReviewImpact(period,trends){
-      if(state.trendsLoading){
-        $("new-review-meta").textContent=translate("Actualizando cierres");
-        $("new-review-impact").innerHTML=U.loading(translate("Calculando la voz nueva del mes"),"");
-        return;
-      }
-      const model=D.monthlyNewReviewHistory(trends,state.snapshot,{...selection(),app:state.evolutionApp},period,mobileViewport.matches?2:6,mobileViewport.matches);
-      $("new-review-meta").textContent=model.periods.length?`${monthLabel(model.periods[0])} → ${monthLabel(model.periods.at(-1))} · ${countryLabel(state.country)}`:translate("Sin cierres");
-      $("new-review-impact").innerHTML=C.newReviewImpact(model,{format:fmt,integer,signed,monthLabel,currentMonth:reviewDates().end.slice(0,7),showScopes:state.country==="ALL",translate});
       // Export the same visible platform/listing history, not the weighted total
       // as additional detail rows (which would double-count the listing volume).
       setExportSheet("evolution","Voz nueva del mes",state.country,
         [["Mes de cierre",period],["Aplicación",state.evolutionApp]],
         ["Mes","Aplicación (clave)","Plataforma","Geografía","Alcance de la ficha","Rating anterior","Rating actual","Rating del mes","Valoraciones","Efecto","Procedencia del volumen","Motivo sin estimación"],
-        model.blocks.flatMap(block=>block.rows.flatMap(series=>series.cells.map((row,index)=>[model.periods[index],series.appKey,block.platform,row?.scopeLabel||row?.country||series.scopeLabel||series.country,D.monthlyVoiceScope(row||series),row?.previousRating??"N/D",row?.currentRating??"N/D",row?.rating??"N/D",row?.newReviews??"N/D",row?.impact??"N/D",row?D.monthlyVoiceVolumeDetail(row):"Sin dato",row?.available?"":row?.reason||"MISSING_BASE"]))));
+        history.blocks.flatMap(block=>block.rows.flatMap(series=>series.cells.map((row,index)=>[history.periods[index],series.appKey,block.platform,row?.scopeLabel||row?.country||series.scopeLabel||series.country,D.monthlyVoiceScope(row||series),row?.previousRating??"N/D",row?.currentRating??"N/D",row?.rating??"N/D",row?.newReviews??"N/D",row?.impact??"N/D",row?D.monthlyVoiceVolumeDetail(row):"Sin dato",row?.available?"":row?.reason||"MISSING_BASE"]))));
     }
 
     const benchmarkModels=new Map();
@@ -1702,7 +1732,6 @@
       gapPanel.classList.remove("hidden");
       gapPanel.setAttribute("aria-busy","true");
       if(!hasReviewResponse("review:analytics",scope)){
-        if(reviewNpsEnabled&&monthlyPulse===null)renderMonthlyMatrix(analysisMonth,withPublishedRatings(state.trends,selection()));
         gaps.innerHTML=U.loading(translate(reviewNpsEnabled?"Cargando brechas y ejemplos":"Cargando bloques y ejemplos"),"");
         examples.replaceChildren();
         $("review-examples-panel").classList.add("hidden");
@@ -1714,7 +1743,7 @@
         if(reviewNpsEnabled&&balanceKey!==monthlyBalanceKey){
           const {nps}=data;
           monthlyPulse={key:balanceKey,points:data.monthlyByGeography||[],timing:data.timing};
-          renderMonthlyMatrix(analysisMonth,withPublishedRatings(state.trends,selection()));
+          renderMonthlyVoice(analysisMonth);
           const filters=[...exportDates(applied),["Mes",analysisMonth],["Aplicación",scope.entity],["Comentarios",reviewFilterLabel("audience",scope.audience)],["Inferir datos",scope.inferGeography==="NO"?"No":"Sí"]];
           setExportSheet("evolution","Comparativa NPS",scope.country,filters,
             ["Desde","Hasta","NPS de reseñas","Desde (mes anterior)","Hasta (mes anterior)","NPS anterior","Variación (pp)"],
@@ -1740,6 +1769,7 @@
         cancelReviewRetry(gaps);
         if(data.timing?.freshness==="stale")watchReviewFreshness(gaps,"review:analytics",scope,data,()=>{
           monthlyReviewKey=monthlyBalanceKey="";monthlyReviewLoadedAt=0;monthlyPulse=null;
+          if(reviewNpsEnabled)renderMonthlyVoice(analysisMonth);
           return loadMonthlyReviews(analysisMonth);
         },()=>state.view==="evolution"&&token===monthlyRequest);
         trackReady("evolution","Mostrar reseñas mensuales",started);
@@ -1748,7 +1778,7 @@
         monthlyReviewKey="";
         if(reviewNpsEnabled&&balanceKey!==monthlyBalanceKey){
           monthlyPulse=isReviewPublicationPending(error)||isTransientReadError(error)?null:{key:balanceKey,points:[]};
-          renderMonthlyMatrix(analysisMonth,withPublishedRatings(state.trends,selection()));
+          renderMonthlyVoice(analysisMonth);
         }
         renderReviewRetry(gaps,error,()=>loadMonthlyReviews(analysisMonth),{key:"monthly:"+key,loading:reviewNpsEnabled?"Cargando brechas y ejemplos":"Cargando bloques y ejemplos",current:()=>state.view==="evolution"&&token===monthlyRequest});
       }finally{
@@ -2166,7 +2196,9 @@
     function renderChartsLoading(){
       exportSheets.evolution.clear();
       resetMonthlyReviews();
-      for(const id of ["monthly-matrix","new-review-impact"])$(id).innerHTML=U.loading(translate("Cargando datos"));
+      monthlyVoiceCache=null;
+      $("monthly-shared-note").classList.add("hidden");
+      $("monthly-matrix").innerHTML=U.loading(translate("Cargando datos"));
     }
     function chartOptions(period="",idPrefix="markets"){return{period,idPrefix,format:fmt,monthLabel,context:evolutionContext()}}
     function evolutionApps(){
@@ -2225,11 +2257,10 @@
       evolutionRender={trends:state.trends,key:JSON.stringify([state.country,state.evolutionApp,state.periodYear,state.periodMonth,monthlyFilters,mobileViewport.matches,appLanguage])};
       radarFilters.evolution.render();
       const month=period.period||reviewDates().end.slice(0,7);
+      if(!state.evolutionApp)resetMonthlyReviews();
+      $("monthly-pulse-title").textContent=translate("Voz nueva mes a mes");
+      renderMonthlyVoice(month,publishedTrends);
       if(state.evolutionApp)loadMonthlyReviews(month);
-      else resetMonthlyReviews();
-      $("monthly-pulse-title").textContent=state.evolutionApp?translate("Pulso mensual de {app}",{app:state.evolutionApp}):translate("Pulso mensual");
-      renderMonthlyMatrix(month,publishedTrends);
-      renderNewReviewImpact(month,publishedTrends);
     }
     function renderSeriesSummary(series,period){$("annual-series").innerHTML=series.map((item,index)=>{const points=[...item.points].filter(point=>D.finite(point.value)&&point.month<=period).sort((a,b)=>a.month.localeCompare(b.month)),current=points.at(-1),previous=points.at(-2),change=current&&previous?current.value-previous.value:null,color=T.chart.palette[index%T.chart.palette.length];return`<article class="series-card"><i class="series-dot" style="background:${color}"></i><div><strong>${U.esc(item.label)}</strong><span>${fmt(current?.value,2)} · ${current?monthLabel(current.month):"sin dato"}</span></div><b class="${change>0?"delta-up":change<0?"delta-down":""}">${signed(change)}</b></article>`}).join("")}
 
