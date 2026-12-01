@@ -181,11 +181,15 @@ function advanceMarketsReviewMetadata_(platform, now, manual = false) {
       ? previous : { auditVersion: MARKETS_METADATA_AUDIT_VERSION, signature, day, listing: 0, page: 0, token: '', pages: 0, done: 0, updated: 0, audit: newMarketsMetadataAudit_() };
     state.total = listings.length;
     state.windowPages = limit;
+    state.audit = { ...newMarketsMetadataAudit_(), ...state.audit };
+    const progressBefore = JSON.stringify([state.listing, state.page, state.pages]);
+    state.lastAttemptAt = new Date().toISOString();
     if (state.listing >= listings.length) {
       state.done = state.total;
       state.complete = true;
       state.completedDay = day;
       state.updatedAt = new Date().toISOString();
+      state.lastProgressAt = state.updatedAt;
       delete state.runningUntil;
       properties.setProperty(key, JSON.stringify(state));
       return true;
@@ -276,6 +280,7 @@ function advanceMarketsReviewMetadata_(platform, now, manual = false) {
       state.complete = state.done >= state.total;
       if (state.complete) state.completedDay = day;
       state.updatedAt = new Date().toISOString();
+      if (JSON.stringify([state.listing, state.page, state.pages]) !== progressBefore) state.lastProgressAt = state.updatedAt;
       properties.setProperty(key, JSON.stringify(state));
     }
     return true;

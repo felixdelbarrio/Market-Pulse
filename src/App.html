@@ -2679,7 +2679,10 @@
       const metadataJob=(id,platform)=>{
         const job=operations?.[id], audit=[1,2].includes(job?.auditVersion)?job.audit:null;
         const warnings=audit&&["missing","outdated","conflicts","duplicates","missingStorefront","invalidMetadata","rejected","paginationWarnings","failedListings"].some(key=>audit[key]>0);
-        const status=waiting(job);
+        const status=job?.runningUntil>Date.now()?"En curso":job?.pauseUntil>Date.now()?"En pausa por Google Play":
+          job?.retryAt>Date.now()?"Reintento pendiente":job?.queuedAt?"En cola":
+          job?.complete?(job.ready?"Refresco pendiente":"Completado"):
+          Number.isInteger(job?.done)?"Pendiente de continuación":job?.scheduled===false?"Programado":waiting(job);
         const extraFindings=audit?[
           [audit.conflicts,"discrepancias"],[audit.duplicates,"claves duplicadas"],
           ...(platform==="Android"?[[audit.missingStorefront,"sin registro del escaparate"]]:[]),
@@ -2697,7 +2700,8 @@
         return {id,priority:6,group:"Mantenimiento y backup",name:`Refresco de metadatos ${platform}`,...job,
           status:status==="Completado"?(audit?(audit.failedListings?"Recorrido parcial · revisar":warnings?"Completado con avisos":!audit.checked?"Completado · sin reseñas visibles":"Completado"):"Auditoría pendiente"):status,
           auditWarning:Boolean(warnings), auditDetail:findings,
-          detail:job?`${integer(job.pages||0)} páginas · ${integer(job.updated||0)} reseñas actualizadas`:""};
+          lastSuccessAt:job?.complete&&audit&&!audit.failedListings?job.updatedAt:undefined,
+          detail:Number.isInteger(job?.pages)||Number.isInteger(job?.done)?`${integer(job.pages||0)} páginas · ${integer(job.updated||0)} reseñas actualizadas`:""};
       };
       const delivery=(id,fallback)=>{
         const timing=system.deliveryTiming?.[id], audit=system.deliveries?.[id];
@@ -2767,9 +2771,11 @@
         job.enabled=saved.enabled??job.enabled??true;
         job.schedule=saved.time||job.schedule;
         job.timeZone=saved.timeZone||system.timeZone;
-        const retry=operations?.jobRetries?.[job.id];
-        if(retry){job.retryAt=retry.next;job.error=retry.error;if(["androidMetadata","iosMetadata"].includes(job.id)&&job.status!=="En curso")job.status="Reintento pendiente"}
-        if(operations?.queuedJobs?.includes(job.id)&&job.status!=="En curso")job.status="En cola";
+        const retry=operations?.jobRetries?.[job.id], metadata=["androidMetadata","iosMetadata"].includes(job.id);
+        if(retry){job.retryAt=Math.max(job.retryAt||0,retry.next||0);job.error=retry.error;
+          if(metadata&&job.retryAt>Date.now()&&!["En curso","En pausa por Google Play"].includes(job.status))job.status="Reintento pendiente"}
+        job.queued=operations?.queuedJobs?.includes(job.id)||Boolean(job.queuedAt);
+        if(job.queued&&job.status!=="En curso"&&(!metadata||!["Reintento pendiente","En pausa por Google Play"].includes(job.status)))job.status="En cola";
         const key=job.priority+"|"+job.group;
         if(!groups.has(key))groups.set(key,{name:job.group,priority:job.priority,jobs:[]});
         groups.get(key).jobs.push(job);
@@ -2782,15 +2788,17 @@
         const confirmed=Number.isInteger(job.total)&&Number.isInteger(job.done);
         const progress=confirmed&&job.total>0&&job.done>=0&&job.done<=job.total
           ? `<progress value="${["analyticsSource","androidMetadata","iosMetadata"].includes(job.id)||status==="En curso"?job.done:job.total}" max="${job.total}" aria-label="${U.esc(job.name)}"></progress><p class="small muted">${job.id==="alerts"?`${integer(job.done)} / ${integer(job.total)} destinatarios`:`${job.done}/${job.total}`}</p>`
-          : confirmed&&job.total===0&&job.complete?`<p class="small muted">Sin fichas configuradas</p>`:status==="En curso"||["analyticsSource","androidMetadata","iosMetadata"].includes(job.id)?`<progress aria-label="${U.esc(job.name)}"></progress>`:`<progress value="1" max="1" aria-label="${U.esc(job.name)}"></progress>`;
+          : confirmed&&job.total===0&&job.complete?`<p class="small muted">Sin fichas configuradas</p>`:
+          status!=="En curso"&&["androidMetadata","iosMetadata"].includes(job.id)?`<p class="small muted">Sin recorrido iniciado</p>`:
+          status==="En curso"||job.id==="analyticsSource"?`<progress aria-label="${U.esc(job.name)}"></progress>`:`<progress value="1" max="1" aria-label="${U.esc(job.name)}"></progress>`;
         return `<article class="process-card"><div class="schedule-heading"><h4>${U.esc(job.name)}</h4>
           <span class="process-state" data-status="${tone}">${job.enabled?U.esc(status):"Inactivo"}</span></div>
           <p class="small muted">${[job.schedule,job.timeZone].filter(Boolean).map(U.esc).join(" · ")}</p>${progress}
-          ${statusLine("Última ejecución",job.updatedAt)}${statusLine("Próximo turno estimado",job.nextTurnAt)}${statusLine("Último envío",job.deliveredAt)}
+          ${statusLine("Última ejecución",job.updatedAt)}${statusLine("Solicitud registrada",job.queuedAt)}${statusLine("Último intento del supervisor",job.lastDispatchAt!==job.updatedAt?job.lastDispatchAt:"")}${statusLine("Próximo turno estimado",job.nextTurnAt)}${statusLine("Último envío",job.deliveredAt)}
           ${job.waitingFor?`<p class="small muted">Trabajo activo · ${U.esc(job.waitingFor)}</p>`:""}${statusLine("Último avance",job.lastProgressAt)}${statusLine("Último éxito",job.lastSuccessAt)}
           ${statusLine("Reintento",job.retryAt?new Date(job.retryAt).toISOString():"")}
           ${job.detail?`<p class="small muted">${U.esc(job.detail)}</p>`:""}${job.auditDetail?`<div class="metadata-audit"><strong>Conciliación de reseñas públicas</strong>${job.auditDetail.split(" | ").map(line=>`<p class="small muted">${U.esc(line)}</p>`).join("")}<p class="small muted">Compara las reseñas visibles en la ventana, no las valoraciones ni el histórico completo. Las no persistidas pueden ser posteriores a la última captura. Los hallazgos no se reparan automáticamente.</p></div>`:""}${job.error?`<p>${U.esc(job.error)}</p>`:""}
-          ${job.id==="ratings"?`<button id="admin-recovery" class="button" type="button" data-run-job="ratings" ${["En curso","En cola"].includes(status)?"disabled":""}>Solicitar recuperación de ratings</button>`:operations?.owner&&actions[job.id]?`<button class="button" type="button" data-run-job="${job.id}" ${!job.enabled||["En curso","En cola"].includes(status)?"disabled":""}>${actions[job.id]}</button>`:""}</article>`;
+          ${job.id==="ratings"?`<button id="admin-recovery" class="button" type="button" data-run-job="ratings" ${["En curso","En cola"].includes(status)?"disabled":""}>Solicitar recuperación de ratings</button>`:operations?.owner&&actions[job.id]?`<button class="button" type="button" data-run-job="${job.id}" ${!job.enabled||job.queued||["En curso","En cola"].includes(status)?"disabled":""}>${actions[job.id]}</button>`:""}</article>`;
       };
       const root=$("admin-jobs");
       root.innerHTML=[...groups.values()].sort((a,b)=>a.priority-b.priority).map(group=>`<section class="process-group">
