@@ -60,7 +60,7 @@ test("calendar gaps, missing bases, rounded rating, count resets and no growth n
   const html=render(rows,[],scope,"2026-11",h);
   assert.equal((html.match(/<table\b/g)||[]).length,1);
   assert.match(platformSection(html,"Huawei"),/Rating AppGallery/);
-  assert.doesNotMatch(platformSection(html,"Huawei"),/Nota estimada del mes|Valoraciones del mes/);
+  assert.doesNotMatch(platformSection(html,"Huawei"),/Rating medio de las valoraciones del mes|Valoraciones del mes/);
   assert.doesNotMatch(html,/N\/D|>—</);
   assert.match(platformSection(html,"Android"),/El redondeo del rating acumulado impide una estimación fiable/);
   const empty=D.monthlyNewReviewHistory(rows,[],{...scope,country:"TR"},"2026-11");
@@ -86,7 +86,7 @@ test("shared listings are excluded from local and global history and platform to
   assert.deepEqual(plain(local.blocks.map(b=>b.platform)),["iOS"]);
   const localHtml=render(rows,snapshot,{...scope,country:"ES",inferGeography:"NO"},"2026-11",local,options,2);
   assert.match(platformSection(localHtml,"Android"),/Rating Google Play/);
-  assert.doesNotMatch(platformSection(localHtml,"Android"),/Valoraciones acumuladas|Valoraciones del mes|Nota estimada del mes|Efecto vs. rating previo/);
+  assert.doesNotMatch(platformSection(localHtml,"Android"),/Valoraciones acumuladas|Valoraciones del mes|Rating medio de las valoraciones del mes|Efecto vs. rating previo/);
   const tr=D.monthlyNewReviewHistory(rows,snapshot,{...scope,country:"TR"},"2026-11",2);
   assert.equal(tr.blocks[0].rows[0].appKey,"a-tr");
 });
@@ -192,7 +192,7 @@ test("compact matrix labels each indicator once per group, preserves all values 
         assert.doesNotMatch(heading,/<small>|Apple Store|App Store|Google Play|AppGallery/);
         assert.ok(block.includes(store));
       }
-      for(const [key,name] of [["store-rating","Rating Apple Store"],["store-count","Valoraciones acumuladas"],["new-rating","Nota estimada del mes"],["new-count","Valoraciones del mes"],["new-effect","Efecto vs. rating previo"]]){
+      for(const [key,name] of [["store-rating","Rating Apple Store"],["store-count","Valoraciones acumuladas"],["new-rating","Rating medio de las valoraciones del mes"],["new-count","Valoraciones del mes"],["new-effect","Efecto vs. rating previo"]]){
         assert.equal((ios.match(new RegExp(`data-metric="${key}"`,"g"))||[]).length,1);
         assert.equal((ios.match(new RegExp(`class="monthly-voice-label">${name}<`,"g"))||[]).length,1);
       }
@@ -263,7 +263,7 @@ test("monthly help contains the provisional-month note and explains the actual i
   const start=index.indexOf('<details class="monthly-voice-help">'),end=index.indexOf('</details>',start);
   assert.ok(start>=0&&end>start);
   const help=index.slice(start,end);
-  const copies=["Cierre mensual: último dato disponible. El mes en curso es provisional; una celda vacía significa sin dato.", "Rating medio: pesos del catálogo; si no hay, volumen; si tampoco hay volumen, media simple. Chips de rating y nota: cambio vs. mes anterior visible.", "Valoraciones del mes: aumento neto del contador. Nota estimada: rating y volumen de dos cierres consecutivos. Los totales ponderan nota y efecto por el volumen de las fichas independientes calculables.", "Efecto = nota estimada del mes − rating anterior de la misma ficha (4,78 − 4,14 = +0,64). Positivo: las nuevas valoraciones superan la nota previa. No es el cambio del rating acumulado.", "Reseñas: promotores (5 estrellas), neutros (4), detractores (1–3). Los chips son % de reseñas capturadas, no de valoraciones. Se aplican Comentarios e Inferir datos; con No se excluyen las geografías inferidas o validadas."];
+  const copies=["Cierre mensual: último dato disponible. El mes en curso es provisional; una celda vacía significa sin dato.", "Rating medio: pesos del catálogo; si no hay, volumen; si tampoco hay volumen, media simple. Chips de rating y nota: cambio vs. mes anterior visible.", "Valoraciones del mes: aumento neto del contador. Su rating medio se estima con los ratings y volúmenes de dos cierres consecutivos, no solo con las reseñas escritas. Los totales se ponderan por las valoraciones de las fichas calculables.", "Efecto = rating medio estimado del mes − rating anterior de la misma ficha (4,78 − 4,14 = +0,64). Positivo: las nuevas valoraciones superan la nota previa. No es el cambio del rating acumulado.", "Reseñas: promotores (5 estrellas), neutros (4), detractores (1–3). Los chips son % de reseñas capturadas, no de valoraciones. Se aplican Comentarios e Inferir datos; con No se excluyen las geografías inferidas o validadas."];
   for(const copy of copies){
     assert.ok(help.includes(`<span>${copy}</span>`));
     assert.equal(index.split(copy).length,2,"Help copy occurs exactly once");

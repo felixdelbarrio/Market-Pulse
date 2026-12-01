@@ -708,7 +708,7 @@ test("new-review impact never blends Android, iOS or Huawei and deduplicates a s
     assert.equal(sheet.rows.some(row=>row[2]==="Android"),false);
     const android=elements["monthly-matrix"].innerHTML.match(/<tbody data-platform="Android">[\s\S]*?<\/tbody>/)?.[0];
     assert.match(android,/Rating Google Play/);
-    assert.doesNotMatch(android,/Valoraciones acumuladas|Valoraciones del mes|Nota estimada del mes/);
+    assert.doesNotMatch(android,/Valoraciones acumuladas|Valoraciones del mes|Rating medio de las valoraciones del mes/);
   }
 });
 
